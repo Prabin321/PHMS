@@ -1,0 +1,520 @@
+# Engineering: Database Schema, Project Structure & Module Contracts
+
+**Project:** Personal Health Monitoring System (PHMS) · CSE 3310 Fall 2026 · Team 13
+**Status:** Implementation contract for Increment 3 (Design and Implementation), updated November 10, 2026; Kotlin/Compose decision recorded
+**Source of scope:** SRA Increment 2 v1.0 (`requirements.md`). Requirement IDs (e.g. `REG-002`) refer to that file.
+
+> **Purpose:** This is the shared build reference for all four developers and for AI assistants. When a table, field, screen, or rule changes, **update this file first**, then the code. Scope comes from `requirements.md`; dependencies from `techstack.md`; build order from `phases.md`; visuals from `design.md`.
+>
+> **Status of code:** This document describes what the code **should** be. It does not mean the code exists yet. An earlier scaffold (`phms-db.zip`) was written before the final SRA and **does not match this contract**; regenerate from this file instead of copying it.
+>
+> **Items marked "(team to confirm)"** are recommended defaults the SRA does not specify. Confirm or change them in section 11.
+>
+> **SRA deviation requiring approval:** The signed Increment 2 SRA specifies **Java**. The team has since selected **Kotlin + Jetpack Compose** and the existing GitHub repository uses that stack. This document describes the team-selected implementation, **not an amendment to the signed SRA**. Obtain instructor/GTA approval and record the formal revision before claiming compliance with the Java requirement. See section 11.
+
+## 1. Architecture
+
+| Area | Implementation |
+| --- | --- |
+| App | Single Android app module, **Kotlin**, minSdk 26, package `com.phms.app`; Kotlin Gradle DSL |
+| UI | **Jetpack Compose + Material 3**, existing `ComponentActivity` host; navigation library and exact route design require team approval |
+| Storage | SQLite through **Room**; one database file `phms.db` per device holding every registered user |
+| Users | Multiple users per device; each sees only their own data (SRA 6.1) |
+| Background | AlarmManager for exact dose times; WorkManager for periodic checks; boot receiver to re-schedule |
+| Network | None required. Communication goes through the phone's own apps or SmsManager |
+
+```mermaid
+flowchart LR
+    UI[Compose screens + Activity host] --> LOGIC[logic/ pure Kotlin rules]
+    UI --> SESSION[session/ SessionManager]
+    UI --> DAO[data/ Room DAOs]
+    LOGIC --> DAO
+    REM[reminders/ alarms + workers] --> DAO
+    REM --> NOTIF[Android notifications]
+    REM --> COMMS[comms/ intents + SmsManager]
+    UI --> COMMS
+    UI --> BACKUP[backup/ AES backup, CSV/PDF export]
+    BACKUP --> DAO
+    DAO --> DB[(SQLite phms.db)]
+```
+
+**Layer rules**
+- `logic/` is **pure Kotlin** where practical: no Android imports or database access in validators, limit checks, conflict checks, dose scheduling, and calorie calculations. The password hasher uses JVM cryptography. Keep domain logic unit-testable with JUnit.
+- Compose screens collect input and display state; ViewModels/repositories coordinate validation and Room access using coroutines. The existing Activity hosts Compose. **Do not put business rules inside composables or the Activity**.
+- DAOs only read and write. No calculations in DAOs or entities.
+
+## 2. Project Structure
+
+This is the **target structure**, not a claim that each file exists. The GitHub `main` branch currently contains `MainActivity.kt`, a Compose theme, and Gradle scaffolding; `feature/registration-login` additionally contains Prabin's `RegistrationScreen.kt`. Reuse those files instead of creating an unrelated app.
+
+```text
+app/src/main/java/com/phms/app/
+├── MainActivity.kt                  # existing Compose host; add session-aware navigation
+├── PhmsApplication.kt               # notification channels and WorkManager startup (planned)
+├── data/
+│   ├── AppDatabase.kt               # Room database, versioning and seed logic
+│   ├── entity/                      # Room entities for section 3's tables
+│   ├── dao/                         # user-scoped Room DAOs
+│   └── repository/                  # suspend/Flow data access facade
+├── logic/                           # testable Kotlin domain rules
+│   ├── PasswordHasher.kt            # PBKDF2 hash + verify (passwords, answers)
+│   ├── RegistrationValidator.kt     # REG-001
+│   ├── VitalValidator.kt            # VIT-002
+│   ├── VitalLimitChecker.kt         # VIT-004, MON-004
+│   ├── InteractionChecker.kt        # MED-002, MON-002
+│   ├── DoseScheduler.kt             # dose scheduling
+│   ├── CalorieCalculator.kt         # DIET-002, DIET-003
+│   └── WeightSummary.kt             # DIET-004
+├── session/
+│   └── SessionManager.kt            # session state, logout, inactivity checking
+├── reminders/
+│   ├── AlarmScheduler.kt
+│   ├── DoseAlarmReceiver.kt
+│   ├── MonitoringWorker.kt
+│   ├── BootReceiver.kt
+│   └── NotificationHelper.kt
+├── comms/
+│   ├── CommunicationHelper.kt
+│   └── AlertSender.kt
+├── backup/
+│   ├── BackupManager.kt
+│   └── Exporter.kt
+└── ui/
+    ├── auth/        # integrate Prabin's existing RegistrationScreen.kt
+    ├── dashboard/   # DashboardScreen.kt
+    ├── vitals/      # VitalListScreen.kt, VitalEditScreen.kt, VitalLimitsScreen.kt
+    ├── medication/  # Medication screens
+    ├── diet/        # Diet screens
+    ├── notes/       # Notes screens
+    ├── search/      # SearchScreen.kt
+    ├── comms/       # Message/Contact screens
+    ├── maintenance/ # Data maintenance screens
+    └── theme/       # existing ui/theme Compose theme, do not duplicate
+
+app/src/test/java/...         JUnit tests for domain logic
+app/src/androidTest/java/...  Room in-memory tests and Compose UI tests
+```
+
+**Conventions**
+- Package `com.phms.app`. Kotlin classes `PascalCase`, functions/variables `camelCase`; Compose screen functions `PascalCase` and named `*Screen`.
+- Reference the implementing requirement in nearby comments or tests (for example `// MED-003`). Do not treat comments as proof that a requirement passes.
+- User-facing text should use Android string resources when reusable or localized; keep error wording aligned with section 6.
+- Dates/times continue to be stored as `Long` epoch milliseconds and formatted for the user's local time zone.
+- Use Room `suspend` functions for one-off DAO operations and `Flow` for observable queries; call through repositories from coroutine scopes or ViewModels. Never query Room on the main thread.
+- Do not add new Compose navigation libraries or change `MainActivity.kt` without discussing the shared route contract with Prabin.
+
+## 3. Database Schema (Room)
+
+### 3.1 Relationships
+
+```mermaid
+erDiagram
+    USER ||--o{ LOGIN_LOG : has
+    USER ||--o{ DOCTOR : saves
+    USER ||--o{ APPOINTMENT : has
+    USER ||--o{ EMERGENCY_CONTACT : has
+    USER ||--o{ VITAL_SIGN : records
+    USER ||--o{ VITAL_LIMIT : sets
+    USER ||--o{ MEDICATION : takes
+    MEDICATION ||--o{ DOSE_EVENT : schedules
+    USER ||--o{ FOOD_ENTRY : logs
+    USER ||--o| DIET_SETTINGS : has
+    USER ||--o{ CALORIE_BURN : logs
+    USER ||--o{ WEIGHT_ENTRY : logs
+    USER ||--o{ NOTE : writes
+    NOTE ||--o| RECIPE : details
+    NOTE ||--o| DIET_DESCRIPTION : details
+    NOTE ||--o| HEALTH_ARTICLE : details
+    USER ||--o{ MESSAGE : sends
+    USER ||--o{ ALERT : receives
+    DOCTOR ||--o{ APPOINTMENT : with
+    MEDICINE_TYPE ||--o{ MEDICATION : names
+```
+
+All user-owned tables have `userId` with a foreign key to `users.id` and **`onDelete = CASCADE`**, so DM-007 (Delete Account) removes everything for that user and nothing for anyone else. Every user-owned table gets an index on `userId`.
+
+### 3.2 Tables
+
+#### `users` (REG-001 to REG-004)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | long PK auto | Internal id used as `userId` everywhere |
+| `loginId` | String, **unique** | The "User ID": 8+ chars, letters and digits only. Display value preserves capitalization. Independently indexed normalized key |
+| `firstName`, `lastName` | String | Required |
+| `email` | String, **unique** | Required; login also accepts e-mail (REG-002). Display value preserves capitalization. Independently indexed normalized key |
+| `phoneRegion`, `phoneDialingCode`, `phoneText` | String | Selected region, its dialing code, and trimmed nonblank phone text |
+| `passwordHash`, `passwordSalt` | String | PBKDF2, binary hash and salt. **Never** plain text |
+| `securityQuestion` | String | Chosen from a fixed list in `strings.xml` |
+| `securityAnswerHash`, `securityAnswerSalt` | String | Answer is trimmed and lowercased with `Locale.ROOT`, then hashed |
+| `gender` | String | |
+| `age` | int | Must be 18 or older (SRA assumption) |
+| `weightLbs`, `heightIn` | double | |
+| `failedLoginCount` | int | REG-002, reset to 0 on success or password reset |
+| `failedResetCount` | int | REG-003 |
+| `resetLockedUntil` | long | 0 = not locked (REG-003 "lock after 3 tries") |
+| `lastBackupAt` | long | 0 = never (DM-004) |
+| `createdAt` | long | |
+
+Doctor name, visit dates, and annual checkup date from registration are saved as rows in `doctors` and `appointments`, not as columns here.
+
+#### `login_logs` (REG-002 post-condition)
+`id`, `userId`, `loggedInAt` (long). Insert only.
+
+#### `doctors` (REG-001 personal info, DM-001, DM-003)
+`id`, `userId`, `name` (required), `specialty` (optional), `phone`, `email`. At least one of phone or e-mail required.
+
+#### `appointments` (REG-001 visit dates, SRCH-003)
+`id`, `userId`, `doctorId` (nullable, `SET_NULL` on doctor delete), `dateTime` (long), `type` (`VISIT` | `ANNUAL_CHECKUP`), `notes`.
+
+#### `emergency_contacts` (designees: MON-002 to MON-004, COMM-003 to COMM-005)
+`id`, `userId`, `name`, `relationship`, `phone`, `email`, `notifyMissedDose` (bool, default true), `notifyConflict` (bool, default true), `notifyVitals` (bool, default true).
+
+#### `vital_signs` (VIT-001 to VIT-004)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id`, `userId` | long | |
+| `type` | String enum | `BLOOD_PRESSURE`, `GLUCOSE`, `CHOLESTEROL`, `HEART_RATE` |
+| `value1` | double | Systolic for BP; the reading for others |
+| `value2` | Double, nullable | Diastolic for BP only |
+| `unit` | String | `mmHg`, `mg/dL`, `bpm` |
+| `recordedAt` | long | User picks date/time |
+| `updatedAt` | long | Set when edited (VIT-003) |
+| `outOfLimit` | boolean | Result of VIT-004 at save time |
+
+#### `vital_limits` (VIT-004 "default limits can be changed by the user")
+`id`, `userId`, `type` (unique per user), `min1`, `max1`, `min2` (nullable), `max2` (nullable). Created with defaults at registration. Defaults (**demo values, not medical advice; team to confirm**):
+
+| Type | Safe limits (default) | Possible values (VIT-002 rejects outside) |
+| --- | --- | --- |
+| Blood pressure | systolic 90 to 140, diastolic 60 to 90 mmHg | systolic 50 to 300, diastolic 30 to 200; systolic must be > diastolic |
+| Glucose | 70 to 180 mg/dL | 10 to 1000 |
+| Cholesterol | 0 to 240 mg/dL | 50 to 1000 |
+| Heart rate | 50 to 110 bpm | 20 to 300 |
+
+#### `medicine_types` (DM-002)
+`id`, `name` (unique, lowercase). **Shared by all users on the device** (it is a list of names, not health data). Seeded with a starter list. MED-001 picks from this list.
+
+#### `drug_interactions` (MED-002, MON-002)
+`id`, `drugA`, `drugB` (lowercase, store with `drugA < drugB` alphabetically), `severity` (`LIFE_THREATENING` | `MODERATE`), `description`. Shared, seeded on first launch. **Demo data only, not a medical reference.** Seed at least: aspirin + warfarin (LIFE_THREATENING), nitroglycerin + sildenafil (LIFE_THREATENING), clarithromycin + simvastatin (LIFE_THREATENING), ibuprofen + lisinopril (MODERATE). Matching medicine names must exist in `medicine_types`.
+
+#### `medications` (MED-001 to MED-005)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id`, `userId` | long | |
+| `medicineTypeId` | long FK | Name comes from `medicine_types` |
+| `dosage` | String | e.g. `10 mg` |
+| `frequency` | String enum | `DAILY` or `WEEKLY` |
+| `daysOfWeek` | int bitmask | WEEKLY only (Mon = 1, Tue = 2, Wed = 4, ...) |
+| `intakeTimes` | String | Comma-separated 24h times, e.g. `08:00,20:00` (1 to 4 times) |
+| `startDate`, `endDate` | long | `endDate >= startDate`; required (MED-001) |
+| `status` | String enum | `PENDING_VERIFY`, `SCHEDULED`, `COMPLETE`, `CANCELLED` (states from the Medication state diagram) |
+| `conflictVerifiedAt` | long | 0 if no conflict was found; set when user presses Verify (MED-002) |
+| `createdAt` | long | |
+
+Medications are never hard-deleted while they have dose history; cancelling sets `status = CANCELLED` and cancels alarms.
+
+#### `dose_events` (MED-003 to MED-005, MON-003, SRCH-004)
+One row per scheduled dose. This is the medicine-taken history.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id`, `userId`, `medicationId` | long | |
+| `scheduledAt` | long | Dose time |
+| `status` | String enum | `PENDING` -> `TAKEN` or `PENDING` -> `MISSED`. **Final states never change** |
+| `alertCount` | int | 0 to 5 (MED-003) |
+| `respondedAt` | long | Set from the system clock when marked TAKEN. **Never typed by the user** |
+
+**Anti-falsification rule (REG requirement "no altering medicine type or intake time"):** the DAO exposes only `insert`, `incrementAlert(id)`, `markTaken(id, now)` and `markMissed(id)`, and the update queries include `WHERE status = 'PENDING'`. There is **no edit or delete screen** and no general `@Update` or `@Delete` on this table.
+
+#### `food_entries` (DIET-001, DIET-002)
+`id`, `userId`, `foodName`, `calories` (int, 0 to 10000), `dietType`, `eatenAt` (long).
+
+#### `diet_settings` (DIET-001, DIET-002, DIET-003)
+`userId` (PK), `dailyCalorieGoal` (int, default 2000, team to confirm), `currentDiet` (String).
+
+#### `calorie_burns` (DIET-003)
+`id`, `userId`, `date` (long, start of day), `caloriesBurned` (int), `activity` (String, optional).
+
+#### `weight_entries` (DIET-004)
+`id`, `userId`, `weightLbs` (double, 50 to 1000), `recordedAt` (long).
+
+#### `notes` (NOTE-001 to NOTE-004)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | long PK | Also shown as the **note number** |
+| `userId` | long | |
+| `title`, `message` | String | Title required |
+| `type` | String enum | `GENERAL`, `RECIPE`, `DIET_DESCRIPTION`, `HEALTH_ARTICLE` |
+| `priority` | int | 1 (low) to 5 (high), default 3; raise/lower buttons |
+| `author` | String | Filled with the user's name by the system |
+| `createdAt`, `updatedAt` | long | `createdAt` is the "date written" |
+
+Detail tables share the note's id (`noteId` is both PK and FK to `notes.id`, `CASCADE`):
+- `recipes`: `noteId`, `ingredients`, `steps`, `calories`, `cookTimeMinutes`, `rating` (1 to 5), `favorite` (bool). (NOTE-002)
+- `diet_descriptions`: `noteId`, `dietName`, `dietType`, `description`, `goal`, `calories`, `foodsToAvoid`. (NOTE-003)
+- `health_articles`: `noteId`, `articleName`, `articleAuthor`, `description`, `sources`, `dateWritten` (long). (NOTE-004)
+
+#### `recommended_articles` (NOTE-004 "see recommended articles")
+`id`, `articleName`, `articleAuthor`, `description`, `sources`. **Shared, seeded, read-only** (no `userId`). A user can tap "Save to my notes" to copy one into their own `notes` + `health_articles` (team to confirm).
+
+#### `messages` (COMM-001, COMM-002)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id`, `userId` | long | |
+| `contactKind` | String enum | `DOCTOR` or `EMERGENCY_CONTACT` |
+| `contactId` | long | Must belong to this user (COMM-001 validation) |
+| `subject`, `body` | String | |
+| `direction` | String enum | `OUT` (sent) or `IN` (reply) |
+| `status` | String enum | `SENT` for OUT, `RECEIVED` for IN |
+| `parentMessageId` | Long, nullable | Reply points to the sent message |
+| `isRead` | boolean | IN messages start false; true when opened |
+| `createdAt` | long | |
+
+#### `alerts` (Monitoring log: MON-002 to MON-004, COMM-005)
+`id`, `userId`, `type` (`MISSED_DOSE`, `CONFLICT`, `VITAL_OUT_OF_LIMIT`), `message`, `relatedId` (dose, medication, or vital id), `createdAt`, `smsSent` (bool), `emailPrompted` (bool).
+
+### 3.3 Database rules
+- Every DAO query on user-owned data takes `userId` as a parameter. **No query returns another user's rows.**
+- Enums are stored as Strings; define constants in the entity class and never hard-code the strings elsewhere.
+- Prefer `exportSchema = true` with checked-in Room schemas and explicit migrations for version changes. Do **not** use `fallbackToDestructiveMigration()` once real user records exist: it would erase health data. If a throwaway database is needed during early scaffolding, keep that behavior isolated to disposable debug builds and document it.
+- Seed data (medicine types, interactions, recommended articles) is inserted in the Room `onCreate` callback.
+
+## 4. Screen Map
+
+| Screen | Requirements | Notes |
+| --- | --- | --- |
+| Login | REG-002 | Fields: User ID or e-mail, password. Buttons: Submit, Forgot ID or Password, Cancel, Exit |
+| Register | REG-001 | All REG-001 fields + personal info (doctor name, visit date, checkup date). Returns to Login with "Registration successful" |
+| Forgot Password | REG-003 | User ID + e-mail + security answer, then new password |
+| Dashboard | REG-004 | Tiles: Vital Signs, Medication, Diet, Notes, Search, Messages, Contacts & Doctors, Data & Settings, Logout. Shows count of unread replies and recent alerts |
+| Vital list / edit / limits | VIT-001 to VIT-004 | Type picker, value(s), unit, date/time. Out-of-limit readings highlighted |
+| Medication list / edit | MED-001, MED-002 | Pick medicine type, dosage, frequency, times, dates. Conflict dialog with Verify / Cancel |
+| Dose confirm | MED-004 | Opened from a reminder notification after login. Taken / Cancel |
+| Medication history | MED-004, SRCH-004 | Each dose with status and time |
+| Diet home / food / calories / weight | DIET-001 to DIET-004 | Over-goal dialog Yes / No |
+| Note list / editors | NOTE-001 to NOTE-004 | Filter by type, sort by priority, delete confirmation |
+| Search | SRCH-001 to SRCH-004 | Keyword + category spinner; quick buttons "Last appointment", "Next appointment", "Medication history" |
+| Messages list / compose / detail | COMM-001, COMM-002 | Unread replies bold; "Add reply" on a sent message |
+| Contacts & doctors | COMM-003, COMM-004, DM-001, DM-003 | Each row: Call, Text, E-mail, Edit |
+| Data & settings | DM-002 to DM-007 | Medicine types, profile edit, backup, restore, export, delete account |
+
+Every protected Compose route (including Dashboard and health records) must check the active session at the navigation boundary; Login, Register, and Forgot Password are public. Do not rely only on hiding buttons. The Compose host must redirect expired sessions to Login and clear the protected back stack.
+
+## 5. Module Contracts
+
+### 5.1 Registration, login, session (REG-001 to REG-004)
+**Registration implementation decisions for teammate review.** Increment 2 SRA §4.1/001 requires a phone number and prohibits duplicate registration. The following rules are agreed implementation decisions.
+
+- User ID and email each have an independent unique Room index on their own lookup key. Trim surrounding whitespace and lowercase each key with `Locale.ROOT`. Preserve the trimmed capitalization for display. Passwords are hashed exactly as entered.
+- Replace the universal 10-digit rule with a selected country or region and nonblank phone text. Store the region, dialing code, and trimmed phone text separately. This policy does not verify the telephone number.
+- The account-only database starts with the version 1 `users` table. The profile, session-counter, and health fields proposed in §3 describe future schema work. Credential hashes and salts are stored as binary values.
+- `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert triggers registration success and a return to Login.
+
+**Validation (registration):**
+
+| Field | Rule |
+| --- | --- |
+| User ID | `^[A-Za-z0-9]{8,}$` (8+ letters/digits, no special characters); unique (case-insensitive) |
+| Password | At least one letter, one digit, one uppercase letter, one special character (`[^A-Za-z0-9]`) |
+| E-mail | Nonblank; independently unique (case-insensitive) |
+| Phone | Supported country or region selection and nonblank phone text, with no universal length restriction |
+| Names | Not blank |
+
+**Login flow:**
+1. Find user by `loginId` or `email` (both lowercase).
+2. If not found or wrong password: increment `failedLoginCount`. If the count is now 3, show "Operation failed. Please use Forgot Password." and block login for that account until a successful password reset (team to confirm). Otherwise show "Operation failed, please try again".
+3. If correct and `failedLoginCount < 3`: reset count to 0, insert `login_logs` row, start session, open Dashboard.
+4. Do not reveal whether the User ID or the password was wrong.
+
+**Forgot password:** verify User ID + e-mail + security answer (hash compare). Each failure increments `failedResetCount`; at 3, set `resetLockedUntil = now + 15 minutes` (duration: team to confirm). On success: save new password (validated), reset both counters to 0, return to Login.
+
+**Session (`SessionManager`):** holds `currentUserId` and `lastInteractionAt` **in process memory only**. On a cold start the user must log in again; do not persist an authenticated user ID in unencrypted preferences. Successful login records the user ID and an interaction timestamp from a monotonic clock; logout clears both. The Compose host updates activity on actual interactions and checks the ten-minute inactivity limit on resume and while active (REG-004). An expired session routes to Login and clears protected navigation history. Background alarms/WorkManager operate from stored record ownership, never from the interactive session. **Contract:** `login(userId)`, `logout()`, `currentUserId`, `isLoggedIn`, `recordInteraction()`, `isSessionExpired()`; exact observable-state mechanism is an implementation detail to agree with Prabin. A process death always returns to Login.
+
+### 5.2 Vital signs (VIT-001 to VIT-004)
+1. User enters a reading. `VitalValidator` rejects empty, non-numeric, or impossible values (table in 3.2) with an input error on the field.
+2. Save the row (`recordedAt` from the picker). On failure show "Could not save the reading. Please try again."
+3. `VitalLimitChecker` compares against the user's `vital_limits` row and sets `outOfLimit`.
+4. If out of limit: create an `alerts` row (`VITAL_OUT_OF_LIMIT`), show a dialog to the user, and pass it to `AlertSender` (MON-004, COMM-005).
+5. Editing (VIT-003) runs the same steps 1 to 4 and sets `updatedAt`.
+
+### 5.3 Medication, reminders, monitoring (MED-001 to MED-005, MON-001 to MON-003)
+**Add (MED-001, MED-002):**
+1. Validate fields (medicine type chosen, dosage not blank, 1 to 4 intake times, `endDate >= startDate`).
+2. Save with `status = PENDING_VERIFY`.
+3. `InteractionChecker.findConflicts(newName, activeNames, interactions)` against the user's `SCHEDULED` medications.
+4. No conflict: set `SCHEDULED`, generate dose events, schedule alarms.
+5. Conflict: show dialog listing each conflict and severity, with **Verify** / **Cancel**. Verify sets `conflictVerifiedAt`, then step 4. Cancel sets `CANCELLED`. If any conflict is `LIFE_THREATENING`, also create a `CONFLICT` alert and call `AlertSender` (MED-002 "also sent to the Monitoring System").
+
+**Dose events:** `DoseScheduler` (pure Kotlin) turns frequency + days + intake times + date range into a list of dose times. To keep the table small, generate events for the **next 7 days** and top up daily from `MonitoringWorker`. Each `PENDING` event has one exact alarm (`AlarmManager.setExactAndAllowWhileIdle`).
+
+**Reminder (MED-003):** `DoseAlarmReceiver` runs at dose time:
+1. Load the dose event. If not `PENDING`, stop.
+2. **MON-002 at dose time:** re-check conflicts against the user's current scheduled medications. If a life-threatening conflict exists, create a `CONFLICT` alert, notify the user, call `AlertSender`.
+3. Increment `alertCount`, show the notification, and schedule the next repeat in **5 minutes** (interval: team to confirm) while `alertCount < 5`.
+4. When the 5th alert goes unanswered (next firing after it), mark `MISSED` (MED-005).
+
+**Notification privacy (MED-003):** text is `"<First name>, it's time to take your medicine."` **No medicine name or dose.** Tapping it opens Login if nobody (or a different user) is logged in, then opens **Dose Confirm** for that dose. There is **no "Taken" action button on the notification**, because marking a dose must happen inside the app after login (MED-004). Notification channel ids: `dose_reminders`, `missed_doses`, `monitoring_alerts`.
+
+**Taken (MED-004):** Dose Confirm shows the medicine and scheduled time with **Taken** / **Cancel**. Taken calls `markTaken(id, System.currentTimeMillis())` and cancels remaining repeats. When the last dose of a medication before its `endDate` is TAKEN or MISSED, set the medication to `COMPLETE`.
+
+**Missed (MED-005, MON-003): one shared implementation, two independently tested requirements.** Mark Raj owns the Medication reminder flow and `dose_events` status transition (MED-005); Sabik Ghimire owns the Monitoring consumption check, recovery, and escalation to designees (MON-003). Both AlarmReceiver and MonitoringWorker must call the **same idempotent missed-dose operation**. The operation atomically changes a dose from `PENDING` to `MISSED` only once. Only that first successful transition posts the user's missed-dose notification, creates one `MISSED_DOSE` alert, and requests `AlertSender` notification for designees with `notifyMissedDose`. If the dose is already `TAKEN` or `MISSED`, it must not create duplicate alerts or change the final state. MED-005 tests verify recorded missed status and user notice; MON-003 tests verify consumption outcome and designee escalation. Keep both IDs in the requirement tracker and test plan.
+
+**MON-001 background check:** reminders fire for every registered user on the device whether or not they are logged in, because alarms are keyed by dose event, not by session. `MonitoringWorker` (WorkManager, every 15 minutes, the WorkManager minimum) is the safety net: it marks overdue doses that were missed by a killed alarm, tops up the 7-day dose window, and re-schedules any missing alarms. `BootReceiver` re-schedules all `PENDING` alarms after restart.
+
+### 5.4 Diet (DIET-001 to DIET-004)
+- Daily total = sum of today's `food_entries.calories`. Net = total minus today's `calorie_burns`.
+- **DIET-002:** before inserting, if `todayTotal + newCalories > dailyCalorieGoal`, show "This entry exceeds your daily calorie count. Add it anyway?" with **Yes** (save) / **No** (discard).
+- **DIET-003:** shows goal, eaten, burned, net, remaining. "Manually update calories" = edit a food entry or add a calorie burn.
+- **DIET-004:** `WeightSummary` returns first weight, latest weight, change (gain or loss), and change since the previous entry.
+
+### 5.5 Notes (NOTE-001 to NOTE-004)
+- Every note type creates a `notes` row first, then its detail row, inside one Room `@Transaction`.
+- `author` = user's first + last name, `createdAt` = now; neither is editable.
+- Delete always shows a confirmation dialog; deleting the note cascades to its detail row.
+- Priority buttons clamp to 1 to 5.
+
+### 5.6 Search (SRCH-001 to SRCH-004)
+- Category spinner: Vital Signs, Medication, Diet, Notes, Appointments. Each runs a `LIKE '%keyword%'` query on that category's text fields, **filtered by `userId`**.
+- Empty result shows "No results found" and keeps the form (SRCH-002).
+- Quick actions: last appointment (`dateTime < now ORDER BY dateTime DESC LIMIT 1`), next appointment (`dateTime >= now ORDER BY dateTime ASC LIMIT 1`), medication history (all `dose_events` joined to medicine names, newest first). **SRCH-003 precondition uses appointments entered during REG-001 registration or maintained through DM-003, not REG-004 (Logout).**
+
+### 5.7 Communication (COMM-001 to COMM-005)
+- **COMM-001:** contact list shows the user's doctors and emergency contacts. On Send: validate the recipient belongs to this user and has an e-mail; otherwise "Invalid contact, please retry". Save the message with `status = SENT`, open the e-mail app (`ACTION_SENDTO` + `mailto:`, subject, body), and show "Message sent".
+- **COMM-002 (team to confirm):** on a sent message, **Add reply** lets the user record the doctor's reply. It is saved as an `IN` message, a notification "New reply from doctor" is posted, it appears bold until opened, and opening it sets `isRead = true`.
+- **COMM-003:** `ACTION_SENDTO` with `smsto:<phone>` and the message pre-filled.
+- **COMM-004:** `ACTION_DIAL` with `tel:<phone>` (no CALL_PHONE permission; the user presses call in the dialer).
+- **COMM-005 `AlertSender`:** for each designee with the matching notify flag: send an SMS with `SmsManager` if `SEND_SMS` is granted, and set `smsSent`. E-mail alerts are prompted (open mail app pre-filled) the next time the user opens the app, and `emailPrompted` is set (team to confirm). Alert text never includes more than: user's name, alert type, and time. On the emulator, demonstrate SMS by sending to a second emulator's number (e.g. `5554`).
+
+### 5.8 Data maintenance (DM-001 to DM-007)
+- **DM-001 to DM-003:** add/edit screens for doctors, emergency contacts, medicine types, appointments, profile. No code changes needed to add any of these.
+- **DM-004 Backup:** collect all of the user's rows into one JSON object, encrypt with AES-GCM (key generated once in Android Keystore, alias `phms_backup_key`), and let the user save it with `ACTION_CREATE_DOCUMENT` (file name `phms-backup-<loginId>-<date>.phms`). They can pick Google Drive as the location. Update `lastBackupAt`. Errors show Retry / Cancel. Note: a Keystore key stays on the device, so a backup restores on the **same device/app install** only (acceptable for the demo; record in user manual).
+- **DM-005 Restore:** `ACTION_OPEN_DOCUMENT`, decrypt, confirm, then in one transaction delete the user's current rows and insert the backup rows (keeping the same `users.id`). Verify row counts and show success or error.
+- **DM-006 Export:** CSV (one file per category, or one file with sections) and PDF (`PdfDocument`, simple text pages). Share with `FileProvider` + `ACTION_SEND`.
+- **DM-007 Delete account:** warning dialog, re-enter password. Wrong password asks again. Correct: cancel all of the user's alarms, delete the `users` row (cascade removes everything else), log out.
+
+## 6. Messages Shown to the User
+
+Use these exact strings (from the SRA) in `strings.xml`:
+
+| Situation | Text |
+| --- | --- |
+| Registration success | Registration successful |
+| Any registration / login / reset failure | Operation failed, please try again |
+| Third failed login | Operation failed. Please use Forgot Password. |
+| Search with no matches | No results found |
+| Message sent | Message sent |
+| Invalid message recipient | Invalid contact, please retry |
+| Calorie goal exceeded | This entry exceeds your daily calorie count. Add it anyway? |
+| Reminder notification | `<First name>`, it's time to take your medicine. |
+| New reply | New reply from doctor |
+
+## 7. Security and Privacy Rules
+
+- PBKDF2WithHmacSHA256, 120,000 iterations, 16-byte random salt, 256-bit key, constant-time compare. Same for security answers.
+- No health data on any screen before login. Notifications never show medicine names, doses, or readings.
+- Every DAO query for user data takes `userId`. Never trust an id passed in an Intent without checking it belongs to the current user.
+- Never log passwords, answers, or health values to Logcat.
+- Backups are encrypted before they leave the app.
+
+## 8. Threading Rules
+
+- Room throws if called on the main thread. Use `suspend` DAO methods and `Flow`; perform database operations through repositories and coroutine scopes.
+- `BroadcastReceiver`s use `goAsync()` and the executor for database work.
+- Never block the UI waiting for the database.
+
+## 9. Minimum Tests Before Demo
+
+**JUnit (`app/src/test`, pure logic):**
+- User ID rule: 8+ alphanumeric passes; 7 chars or a special character fails.
+- Password rule: missing number, uppercase, or special character fails.
+- PasswordHasher: correct password verifies, wrong one fails, same password with different salts gives different hashes.
+- VitalValidator: empty, non-numeric, and impossible values rejected; BP with systolic <= diastolic rejected.
+- VitalLimitChecker: values on the boundary are inside; one past is outside.
+- InteractionChecker: finds a conflict regardless of name order and case; no false positives.
+- DoseScheduler: DAILY 2 times for 3 days gives 6 doses; WEEKLY only lands on chosen days; nothing after `endDate`.
+- CalorieCalculator: warning triggers only when the new total exceeds the goal.
+- WeightSummary: gain and loss reported correctly.
+
+**Room in-memory (`app/src/androidTest`):**
+- User A cannot read User B's vitals, medications, notes, or messages through any DAO method.
+- Duplicate `loginId` or `email` insert fails.
+- `markTaken` on a `MISSED` dose changes nothing; there is no way to edit `respondedAt`.
+- Deleting a user removes all their rows and leaves another user's rows untouched.
+- Restore replaces only the restoring user's rows.
+
+**Manual on emulator (go into `testplan.md`):**
+- Reminder fires at the set time with no medicine name, repeats 5 times, then marks missed and alerts designees.
+- Reminder fires while logged out and while another user is logged in.
+- Alarms come back after an emulator reboot.
+- Auto logout after 10 minutes of inactivity.
+- Call, text, and e-mail open the right app with the info filled in.
+
+## 10. Build Order (summary; details in `phases.md`)
+
+1. Existing Kotlin/Compose project setup, Room database, seed data, `SessionManager`, and protected Compose navigation.
+2. Register, Login, Forgot Password, Logout, Dashboard.
+3. Doctors, contacts, medicine types, appointments (Data Maintenance basics, needed by other modules).
+4. Vital Signs, Notes, Diet (independent, can be built in parallel).
+5. Medication + reminders + monitoring (start early, hardest part).
+6. Communication + AlertSender.
+7. Search.
+8. Backup, restore, export, delete account.
+9. Tests, user manual screenshots, demo rehearsal.
+
+## 11. Decisions
+
+### 11.1 Fixed by the SRA (do not change without updating the SRA)
+| Decision | Value |
+| --- | --- |
+| Platform / language | Signed SRA: Android 8.0+, **Java**, Android Studio, standard emulator. Team implementation decision on 2026-11-10: **Kotlin + Jetpack Compose**, pending instructor-approved SRA revision. |
+| Storage | SQLite on device (Room) |
+| Login attempts | 3, then Forgot Password |
+| Reset attempts | 3, then lock |
+| Auto logout | 10 minutes of inactivity |
+| Reminder repeats | Up to 5 alerts per dose |
+| Reminder privacy | User's name only, no medicine name or dose |
+| Multi-user | Several users per device, fully separated data |
+| Communication | Through the phone's dialer, SMS, and e-mail apps |
+
+### 11.2 Recommended defaults (team to confirm, then mark "Confirmed")
+| Decision | Default | Status |
+| --- | --- | --- |
+| Navigation | Single Activity with Compose screen navigation; choose routing implementation before adding screens | Proposed (Compose chosen; library not chosen) |
+| Password minimum length | 8 characters | Proposed |
+| Reset lock duration | 15 minutes | Proposed |
+| Reminder repeat interval | 5 minutes | Proposed |
+| Dose window | Generate 7 days ahead, top up daily | Proposed |
+| Daily calorie goal default | 2000 | Proposed |
+| Vital safe limits / possible ranges | Table in 3.2 | Proposed |
+| COMM-002 doctor reply | User records reply in app | Proposed |
+| COMM-005 e-mail alerts | SMS automatic; e-mail prompted in app | Proposed |
+| Backup location | User-chosen file via file picker (Drive allowed) | Proposed |
+| Recommended articles | Seeded shared list | Proposed |
+| Charts | None | Proposed |
+
+**Change process:** propose the change in the team chat, update this section and the affected sections, then change the code. If a change touches a requirement, it must also be noted in the SRA revision history.
+
+## 12. Known SRA Issues
+
+- **Java vs Kotlin deviation (new, 2026-11-10):** The signed SRA requires Java. The team selected Kotlin + Jetpack Compose and the existing repository is Kotlin/Compose. Do not change the SRA statement in `requirements.md`; obtain course approval and record a signed SRA revision or explicit exception before submission.
+
+- **SRCH-003 (documentation correction applied):** The signed SRA pre-condition cites "Registration and Login 004". REG-004 is Logout, so implementation and tests must use appointment dates from **REG-001** and edits in **DM-003**. Corrected in sections 5.6 and `phases.md`; signed SRA remains unchanged pending formal revision.
+- **MED-005 and MON-003 (implementation overlap resolved):** Retain both requirement IDs, but use a single idempotent `PENDING -> MISSED` operation. Mark Raj owns MED-005 reminder/dose status; Sabik Ghimire owns MON-003 monitoring and designee escalation. Separate tests must cover each requirement without duplicate missed alerts. See section 5.3 and `phases.md`.
+- **COMM-002** cannot be implemented as a true inbox without a server; see 11.2.
+- **DM-004** says "uploads it to cloud storage"; implemented as an encrypted file the user saves to a location of their choice, including Google Drive.
+
+
+## 13. Shared Room and Session Integration Contract (team coordination)
+
+**Proposed implementation lead:** Sabik Ghimire on `feature/database-session`, subject to team approval. **Shared infrastructure ownership remains Shared.** Prabin continues Registration/Login; the infrastructure PR must not overwrite `RegistrationScreen.kt` or the auth branch.
+
+1. **Room schema:** Keep table and field definitions in section 3, including user-owned `userId` columns, indexed user lookups, and the shared catalogs explicitly marked shared. Build entity/DAO types as Kotlin files under `data/`; review schema/DAO changes with module owners.
+2. **User-scoped repository methods:** Accept the current `userId` explicitly. For update/delete, filter by both entity ID and `userId`; tests must verify cross-user IDs cannot read or change records. Do not allow callers to provide arbitrary user IDs from an input field.
+3. **Shared authentication interfaces:** Prabin's registration screen should call a shared `UserRepository` rather than implement its own SQL, and Login should verify salted PBKDF2 hashes with `PasswordHasher` before calling `SessionManager.login(userId)`. Only successful login starts a session.
+4. **Session lifetime:** Active session is process-memory-only. A fresh process starts logged out; manual logout and ten minutes of inactivity clear the current user and protected navigation stack. Failed authentication never creates a session.
+5. **Background monitoring:** `MonitoringWorker`, reminders and boot recovery must query the owning `userId` from persisted dose events. An absent interactive session must **not** stop already scheduled health monitoring.
+6. **Privacy:** `AndroidManifest.xml` in current `main` has `android:allowBackup="true"`. Do not let Android's automatic unencrypted app backup silently cover PHMS health records. Before shipping sensitive data, configure exclusions or disable automatic backup while implementing the separately required AES-GCM user-initiated backup/restore workflow.
+7. **Tests:** Room in-memory DAO tests, multi-user read/update/delete isolation, new-user registration persistence, password hash verification, cold-start-login requirement, manual logout, inactivity expiry and worker independence.
+8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
+
+**Checkpoint scope.** The registration working branch implements the shared account table, DAO, password hashing, and registration repository. Login authentication, sessions, and health modules remain planned.

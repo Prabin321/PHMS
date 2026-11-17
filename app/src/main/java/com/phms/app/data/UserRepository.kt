@@ -1,0 +1,79 @@
+package com.phms.app.data
+
+import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
+import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.phms.app.registrationPasswordError
+import com.phms.app.registrationUserIdError
+import com.phms.app.security.PasswordHasher
+import java.security.GeneralSecurityException
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+// A regular class avoids a generated toString that includes credentials.
+internal class RegistrationInput(
+    val firstName: String,
+    val lastName: String,
+    val userId: String,
+    val email: String,
+    val phoneRegion: String,
+    val phoneDialingCode: String,
+    val phoneText: String,
+    val password: String,
+    val securityQuestion: String,
+    val securityAnswer: String
+)
+
+internal sealed interface RegistrationResult {
+    data class Success(val accountId: Long) : RegistrationResult
+    data object DuplicateAccount : RegistrationResult
+    data object SaveFailed : RegistrationResult
+}
+
+internal class UserRepository(private val dao: UserDao) {
+    suspend fun register(input: RegistrationInput): RegistrationResult {
+        val userId = input.userId.trim()
+        val email = input.email.trim()
+        val countryCode = PhoneNumberUtil.getInstance().getCountryCodeForRegion(input.phoneRegion)
+        if (
+            input.firstName.isBlank() || input.lastName.isBlank() ||
+            email.isBlank() || input.phoneText.isBlank() ||
+            countryCode == 0 || input.phoneDialingCode != "+$countryCode" ||
+            registrationUserIdError(userId) != null || registrationPasswordError(input.password) != null ||
+            input.securityQuestion.isBlank() || input.securityAnswer.isBlank()
+        ) {
+            return RegistrationResult.SaveFailed
+        }
+
+        return try {
+            val user = withContext(Dispatchers.Default) {
+                val password = PasswordHasher.hash(input.password)
+                val answer = PasswordHasher.hash(input.securityAnswer.trim().lowercase(Locale.ROOT))
+                UserEntity(
+                    firstName = input.firstName.trim(),
+                    lastName = input.lastName.trim(),
+                    loginId = userId,
+                    loginIdKey = userId.lowercase(Locale.ROOT),
+                    email = email,
+                    emailKey = email.lowercase(Locale.ROOT),
+                    phoneRegion = input.phoneRegion,
+                    phoneDialingCode = input.phoneDialingCode,
+                    phoneText = input.phoneText.trim(),
+                    passwordHash = password.hash,
+                    passwordSalt = password.salt,
+                    securityQuestion = input.securityQuestion,
+                    securityAnswerHash = answer.hash,
+                    securityAnswerSalt = answer.salt
+                )
+            }
+            RegistrationResult.Success(dao.insert(user))
+        } catch (_: SQLiteConstraintException) {
+            RegistrationResult.DuplicateAccount
+        } catch (_: SQLiteException) {
+            RegistrationResult.SaveFailed
+        } catch (_: GeneralSecurityException) {
+            RegistrationResult.SaveFailed
+        }
+    }
+}

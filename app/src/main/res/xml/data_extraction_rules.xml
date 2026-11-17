@@ -1,19 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+   PHMS data extraction rules, used on Android 12 (API 31) and higher.
+   See https://developer.android.com/identity/data/autobackup
+
+   PHMS keeps every registered user's health records and password/security-answer hashes in
+   one on-device database (phms.db). Android's platform backup must not copy that data off the
+   device, so all app data is excluded from both cloud backup and device-to-device transfer.
+   android:allowBackup="false" is also set in the manifest; these rules are still needed because
+   on some manufacturers' devices allowBackup="false" does not stop device-to-device transfer.
+
+   This does NOT replace the planned encrypted, user-initiated backup and restore (DM-004 and
+   DM-005), which writes an encrypted file through the Storage Access Framework instead of
+   Android's backup system.
+
+   <cross-platform-transfer> (Android 16 QPR2, API 36.1) is intentionally not declared: the
+   documentation requires iOS platform-specific-params (bundleId, teamId), and PHMS has no iOS app.
 -->
 <data-extraction-rules>
-    <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </device-transfer>
-    -->
 </data-extraction-rules>

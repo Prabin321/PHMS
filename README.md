@@ -21,7 +21,7 @@ Open this repository in Android Studio, allow Gradle to sync, choose an Android 
 
 `main` is the baseline and Prabin has `feature/registration-login`. Proposed foundation branch: `feature/database-session` (Room, session, security and tests), reviewed with Prabin before merging. Do not overwrite the existing Compose registration work. Other modules integrate against the agreed entity/DAO contracts. Keep requirements and engineering docs aligned with code changes.
 
-Do not commit actual health data, password secrets, local SDK configuration, or device database files. The current Android manifest enables automatic backup; configure health-data exclusions or disable automatic backup before storing sensitive records.
+Do not commit actual health data, password secrets, local SDK configuration, or device database files. Android automatic platform backup is disabled (`android:allowBackup="false"`), and PHMS excludes its application data, including the database, from Android's standard cloud backup and Android-to-Android transfer mechanisms (exclude-all rules in `res/xml/data_extraction_rules.xml` and `res/xml/backup_rules.xml`). This has not been verified against every manufacturer-specific migration tool, and Android-to-iOS transfer behavior on Android 16 QPR2 (API 36.1) and higher is unresolved. Do not re-enable platform backup. The encrypted, user-initiated backup/restore required by DM-004/DM-005 is a separate feature and is not yet implemented. See `docs/engineering.md` section 13, item 6.
 
 ## Current status
 

@@ -418,6 +418,7 @@ Use these exact strings (from the SRA) in `strings.xml`:
 - Every DAO query for user data takes `userId`. Never trust an id passed in an Intent without checking it belongs to the current user.
 - Never log passwords, answers, or health values to Logcat.
 - Backups are encrypted before they leave the app.
+- Android automatic platform backup is disabled, and PHMS app data is excluded from Android's standard cloud backup and Android-to-Android transfer (see section 13, item 6). Keep it that way when adding files, preferences or databases.
 
 ## 8. Threading Rules
 
@@ -516,7 +517,12 @@ Use these exact strings (from the SRA) in `strings.xml`:
 3. **Shared authentication interfaces:** Prabin's registration screen should call a shared `UserRepository` rather than implement its own SQL, and Login should verify salted PBKDF2 hashes with `PasswordHasher` before calling `SessionManager.login(userId)`. Only successful login starts a session.
 4. **Session lifetime:** Active session is process-memory-only. A fresh process starts logged out; manual logout and ten minutes of inactivity clear the current user and protected navigation stack. Failed authentication never creates a session.
 5. **Background monitoring:** `MonitoringWorker`, reminders and boot recovery must query the owning `userId` from persisted dose events. An absent interactive session must **not** stop already scheduled health monitoring.
-6. **Privacy:** `AndroidManifest.xml` in current `main` has `android:allowBackup="true"`. Do not let Android's automatic unencrypted app backup silently cover PHMS health records. Before shipping sensitive data, configure exclusions or disable automatic backup while implementing the separately required AES-GCM user-initiated backup/restore workflow.
+6. **Privacy (platform backup disabled on `feature/database-session`, 2026-11-17):** Android's automatic platform backup is turned off, and PHMS app data, including `phms.db` (every user's health records and password/security-answer hashes), is excluded from Android's standard cloud backup and Android-to-Android device transfer:
+   - `AndroidManifest.xml` sets `android:allowBackup="false"` and keeps both rule references.
+   - `res/xml/data_extraction_rules.xml` (Android 12+) excludes all app data from `<cloud-backup>` (with `disableIfNoEncryptionCapabilities="true"`) and from `<device-transfer>`. This is required because on some manufacturers' devices `allowBackup="false"` does not stop device-to-device transfer.
+   - `res/xml/backup_rules.xml` (Android 8 to 11) excludes all app data as a second line of defence.
+   - `<cross-platform-transfer>` (Android 16 QPR2, API 36.1, iOS) is not declared: it requires iOS `bundleId`/`teamId` and PHMS has no iOS app. **Android-to-iOS transfer behavior on API 36.1+ is unresolved:** Android's documentation does not state whether a missing section, or `allowBackup="false"`, prevents that transfer.
+   - Consequence: automatic restoration of PHMS data through the configured Android backup mechanisms (Android cloud backup/restore and Android-to-Android device transfer) is disabled, so changing phones or reinstalling does not restore PHMS data through them. This does **not** claim that every manufacturer-specific migration tool or Android-to-iOS transfer is blocked; those have not been verified. The only intended backup path is the separately required **encrypted, user-initiated backup/restore (DM-004/DM-005), which is not yet implemented**. Do not re-enable platform backup to substitute for it.
 7. **Tests:** Room in-memory DAO tests, multi-user read/update/delete isolation, new-user registration persistence, password hash verification, cold-start-login requirement, manual logout, inactivity expiry and worker independence.
 8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
 

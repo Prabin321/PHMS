@@ -146,9 +146,9 @@ All user-owned tables have `userId` with a foreign key to `users.id` and **`onDe
 | `passwordHash`, `passwordSalt` | String | PBKDF2, Base64. **Never** plain text |
 | `securityQuestion` | String | Chosen from a fixed list in `strings.xml` |
 | `securityAnswerHash`, `securityAnswerSalt` | String | Answer is trimmed + lowercased, then hashed |
-| `gender` | String | |
-| `age` | int | Must be 18 or older (SRA assumption) |
-| `weightLbs`, `heightIn` | double | |
+| `gender` | String | Nullable in the database (see note below) |
+| `age` | int | Must be 18 or older (SRA assumption). Nullable in the database (see note below) |
+| `weightLbs`, `heightIn` | double | Nullable in the database (see note below) |
 | `failedLoginCount` | int | REG-002, reset to 0 on success or password reset |
 | `failedResetCount` | int | REG-003 |
 | `resetLockedUntil` | long | 0 = not locked (REG-003 "lock after 3 tries") |
@@ -156,6 +156,10 @@ All user-owned tables have `userId` with a foreign key to `users.id` and **`onDe
 | `createdAt` | long | |
 
 Doctor name, visit dates, and annual checkup date from registration are saved as rows in `doctors` and `appointments`, not as columns here.
+
+**Temporary distinction (decided 2026-11-17, Step 2):** `gender`, `age`, `weightLbs` and `heightIn` are nullable at the **database level only**, so the registration screen can be integrated incrementally. **REG-001 is unchanged:** a completed registration still requires these fields, and the registration validator/repository must enforce that before inserting. Revisit the nullability once registration collects all REG-001 fields.
+
+`loginId` and `email` are stored trimmed and lowercase (`UserEntity.normalizeLoginId` / `normalizeEmail`; the entity rejects non-normalized values) and their columns use `COLLATE NOCASE`, so the unique indexes and lookups are case-insensitive.
 
 #### `login_logs` (REG-002 post-condition)
 `id`, `userId`, `loggedInAt` (long). Insert only.
@@ -182,7 +186,11 @@ Doctor name, visit dates, and annual checkup date from registration are saved as
 | `outOfLimit` | boolean | Result of VIT-004 at save time |
 
 #### `vital_limits` (VIT-004 "default limits can be changed by the user")
-`id`, `userId`, `type` (unique per user), `min1`, `max1`, `min2` (nullable), `max2` (nullable). Created with defaults at registration. Defaults (**demo values, not medical advice; team to confirm**):
+`id`, `userId`, `type` (unique per user), `min1`, `max1`, `min2` (nullable), `max2` (nullable). Created with defaults at registration.
+
+**Open initialization decision (Step 2):** the Room layer provides `VitalLimitDao.save`/`updateLimits` but **seeds no default values**. Which component creates a new user's default limits (registration repository vs. first use of Vital Signs), and the final values below, must be decided before VIT-004 integration.
+
+Defaults (**demo values, not medical advice; team to confirm**):
 
 | Type | Safe limits (default) | Possible values (VIT-002 rejects outside) |
 | --- | --- | --- |
@@ -278,6 +286,7 @@ Detail tables share the note's id (`noteId` is both PK and FK to `notes.id`, `CA
 - Enums are stored as Strings; define constants in the entity class and never hard-code the strings elsewhere.
 - Prefer `exportSchema = true` with checked-in Room schemas and explicit migrations for version changes. Do **not** use `fallbackToDestructiveMigration()` once real user records exist: it would erase health data. If a throwaway database is needed during early scaffolding, keep that behavior isolated to disposable debug builds and document it.
 - Seed data (medicine types, interactions, recommended articles) is inserted in the Room `onCreate` callback.
+- Exported schemas live in `app/schemas/com.phms.app.data.AppDatabase/<version>.json` (Room Gradle plugin) and are committed. Adding a table or column means bumping the database version and writing/verifying a migration; migrations are not automatic.
 
 ## 4. Screen Map
 

@@ -2,6 +2,13 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
+}
+
+// Room exports one JSON schema per database version into app/schemas/.
+// Commit these files: they are the reference for writing future migrations.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 android {

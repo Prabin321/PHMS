@@ -7,6 +7,8 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.phms.app.isValidPhoneNumber
+import com.phms.app.phoneDialingCodeForRegion
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -23,7 +25,9 @@ internal data class DoctorEntity(
     val name: String,
     val specialty: String? = null,
     val phone: String?,
-    val email: String?
+    val email: String?,
+    val phoneRegion: String? = null,
+    val phoneDialingCode: String? = null
 )
 
 @Dao
@@ -45,14 +49,20 @@ internal object DoctorValidation {
 internal class DoctorRepository(private val dao: DoctorDao, private val userId: Long) {
     fun observeDoctors(): Flow<List<DoctorEntity>> = dao.observeForUser(userId)
 
-    suspend fun add(name: String, phone: String, email: String) {
+    suspend fun add(name: String, phone: String, email: String, phoneRegion: String) {
         require(DoctorValidation.nameError(name) == null && DoctorValidation.contactError(phone, email) == null)
+        val number = phone.trim().ifEmpty { null }
+        require(number == null || isValidPhoneNumber(number, phoneRegion))
+        val region = phoneRegion.takeIf { number != null }
+
         dao.insert(
             DoctorEntity(
                 userId = userId,
                 name = name.trim(),
-                phone = phone.trim().ifEmpty { null },
-                email = email.trim().ifEmpty { null }
+                phone = number,
+                email = email.trim().ifEmpty { null },
+                phoneRegion = region,
+                phoneDialingCode = region?.let(::phoneDialingCodeForRegion)
             )
         )
     }

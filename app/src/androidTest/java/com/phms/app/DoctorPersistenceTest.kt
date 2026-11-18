@@ -27,7 +27,8 @@ class DoctorPersistenceTest {
                 val users = UserRepository(database.userDao())
                 val owner = users.register(input("Avery001")) as RegistrationResult.Success
                 val other = users.register(input("Blake001")) as RegistrationResult.Success
-                DoctorRepository(database.doctorDao(), owner.accountId).add("Dr. Morgan", "", "morgan@example.test")
+                DoctorRepository(database.doctorDao(), owner.accountId)
+                    .add("Dr. Morgan", "(202) 555-0101", "morgan@example.test", "US")
                 owner.accountId to other.accountId
             } finally {
                 database.close()
@@ -38,6 +39,9 @@ class DoctorPersistenceTest {
                 val dao = reopened.doctorDao()
                 val saved = DoctorRepository(dao, ownerId).observeDoctors().first().single()
                 assertEquals("Dr. Morgan", saved.name)
+                assertEquals("(202) 555-0101", saved.phone)
+                assertEquals("US", saved.phoneRegion)
+                assertEquals("+1", saved.phoneDialingCode)
                 assertEquals("morgan@example.test", saved.email)
                 assertTrue(DoctorRepository(dao, otherId).observeDoctors().first().isEmpty())
             } finally {
@@ -51,6 +55,6 @@ class DoctorPersistenceTest {
 
     private fun input(userId: String) = RegistrationInput(
         "Test", "Account", userId, "$userId@example.test", "US", "+1",
-        "555-0100", "Health1!", "What is your birth city?", "Cedar"
+        "202-555-0101", "Health1!", "What is your birth city?", "Cedar"
     )
 }

@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun LoginScreen(
-    registrationSucceeded: Boolean,
     passwordResetSucceeded: Boolean,
     loading: Boolean,
     result: LoginResult?,
@@ -82,13 +81,6 @@ internal fun LoginScreen(
         Text("Login", style = MaterialTheme.typography.headlineMedium)
         RequiredFieldsNote()
         if (identifierMissing || passwordMissing) RequiredFieldsError()
-        if (registrationSucceeded) {
-            Text(
-                "Registration successful",
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
         if (passwordResetSucceeded) {
             Text(
                 "Password reset successful",

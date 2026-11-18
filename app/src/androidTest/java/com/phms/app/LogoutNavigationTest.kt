@@ -35,7 +35,7 @@ class LogoutNavigationTest {
             val result = repository.register(
                 RegistrationInput(
                     "Test", "Account", identifier, "$identifier@example.test", "US", "+1",
-                    "555-0100", "Health1!", "What is your birth city?", "Test city"
+                    "202-555-0101", "Health1!", "What is your birth city?", "Test city"
                 )
             ) as RegistrationResult.Success
             ids += result.accountId

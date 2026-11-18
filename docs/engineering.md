@@ -163,7 +163,7 @@ Doctor name, visit dates, and annual checkup date from registration are saved as
 #### `doctors` (REG-001 personal info, DM-001, DM-003)
 `id`, `userId`, `name` (required), `specialty` (optional), `phone`, `email`.
 
-**DM-001 validation decision.** SRA §4.9/001 lists doctor name, phone, and e-mail as collected fields and expects the saved doctor to be available to Communication. The engineering contract requires a nonblank name and at least one nonblank contact method (phone or e-mail). The SRA leaves that minimum unspecified.
+**DM-001 validation decision.** SRA §4.9/001 lists doctor name, phone, and e-mail as collected fields and expects the saved doctor to be available to Communication. The engineering contract requires a nonblank name and at least one nonblank contact method (phone or e-mail). The SRA leaves that minimum unspecified. For a supplied phone number, the Add Doctor form uses the shared country selector and region-aware validation. Email can still satisfy the contact requirement on its own. Phone text, region, and dialing code are separate. Legacy doctors retain their saved text and have unset country metadata.
 
 #### `appointments` (REG-001 visit dates, SRCH-003)
 `id`, `userId`, `doctorId` (nullable, `SET_NULL` on doctor delete), `dateTime` (long), `type` (`VISIT` | `ANNUAL_CHECKUP`), `notes`.
@@ -286,7 +286,7 @@ Detail tables share the note's id (`noteId` is both PK and FK to `notes.id`, `CA
 | Screen | Requirements | Notes |
 | --- | --- | --- |
 | Login | REG-002 | Fields: User ID or e-mail, password. Buttons: Submit, Forgot ID or Password, Cancel, Exit |
-| Register | REG-001 | All REG-001 fields + personal info (doctor name, visit date, checkup date). Returns to Login with "Registration successful" |
+| Register | REG-001 | All REG-001 fields + personal info (doctor name, visit date, checkup date). Shows a dedicated “Registration successful” screen with a Login button |
 | Forgot Password | REG-003 | User ID + e-mail + security answer, then new password |
 | Dashboard | REG-004 | Tiles: Vital Signs, Medication, Diet, Notes, Search, Messages, Contacts & Doctors, Data & Settings, Logout. Shows count of unread replies and recent alerts |
 | Vital list / edit / limits | VIT-001 to VIT-004 | Type picker, value(s), unit, date/time. Out-of-limit readings highlighted |
@@ -308,11 +308,11 @@ Every protected Compose route (including Dashboard and health records) must chec
 **Registration implementation decisions for teammate review.** Increment 2 SRA §4.1/001 requires a phone number and prohibits duplicate registration. The following rules are agreed implementation decisions.
 
 - User ID and email each have an independent unique Room index on their own lookup key. Trim surrounding whitespace and lowercase each key with `Locale.ROOT`. Preserve the trimmed capitalization for display. Passwords are hashed exactly as entered.
-- Replace the universal 10-digit rule with a selected country or region and nonblank phone text. Store the region, dialing code, and trimmed phone text separately. This policy does not verify the telephone number.
+- Registration requires a selected country or region and nonblank phone text. The user-requested validation enhancement uses libphonenumber to check supplied numbers against their selected country in Registration and Add Doctor. It checks whether the number format is valid for the region. Ownership and reachability are unverified.
 - The account-only database started with the version 1 `users` table. Version 2 preserves those rows and adds a login-attempt counter and login timestamps. The profile, session-counter, and health fields proposed in §3 describe future schema work. Credential hashes and salts are stored as binary values.
-- `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, `InvalidInput`, `CredentialFailure`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert triggers registration success and a return to Login.
+- `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, `InvalidInput`, `CredentialFailure`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert opens the registration success screen. Its Login button opens Login without creating a session. The completed form is removed from navigation.
 
-**Checkpoint verification.** The earlier Submit action that appeared to do nothing was in Android Studio's `RegistrationScreenPreview`. The preview uses the default no-op `onSubmit` callback. Running the app configuration successfully saved the account and returned to Login with “Registration successful,” as reported by the developer. Visual verification of the new welcome animation and screen transitions is pending.
+**Checkpoint verification.** The earlier Submit action that appeared to do nothing was in Android Studio's `RegistrationScreenPreview`. The preview uses the default no-op `onSubmit` callback. In the earlier flow, running the app configuration saved the account and displayed “Registration successful” on Login, as reported by the developer. Visual verification of the new welcome animation and screen transitions is pending.
 
 **Validation (registration):**
 
@@ -321,7 +321,7 @@ Every protected Compose route (including Dashboard and health records) must chec
 | User ID | `^[A-Za-z0-9]{8,}$` (8+ letters/digits, no special characters); unique (case-insensitive) |
 | Password | At least one letter, one digit, one uppercase letter, one special character (`[^A-Za-z0-9]`) |
 | E-mail | Nonblank; independently unique (case-insensitive) |
-| Phone | Supported country or region selection and nonblank phone text, with no universal length restriction |
+| Phone | Required and valid for the selected country or region according to libphonenumber |
 | Names | Not blank |
 
 **Login flow (REG-002):**
@@ -525,4 +525,4 @@ Use these exact strings (from the SRA) in `strings.xml`:
 7. **Tests:** Room in-memory DAO tests, multi-user read/update/delete isolation, new-user registration persistence, password hash verification, cold-start-login requirement, manual logout, inactivity expiry and worker independence.
 8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
 
-**Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with logout confirmation and ten-minute inactivity expiry. Password recovery implements REG-003 and the approved recovery-only lock. Data Maintenance now supports adding and listing doctors for the signed-in account (DM-001). Version 4 adds the user-scoped doctors table. Communication integration, Forgot ID, and the remaining health modules remain planned. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.
+**Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with logout confirmation and ten-minute inactivity expiry. Password recovery implements REG-003 and the approved recovery-only lock. Data Maintenance now supports adding and listing doctors for the signed-in account (DM-001). Version 4 adds the user-scoped doctors table, and version 5 adds nullable doctor phone region and dialing code columns. Communication integration, Forgot ID, and the remaining health modules remain planned. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.

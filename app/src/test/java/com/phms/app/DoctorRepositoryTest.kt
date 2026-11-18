@@ -19,27 +19,41 @@ class DoctorRepositoryTest {
 
     @Test
     fun trimsInputsAndKeepsDoctorsScopedToTheOwner() = runBlocking {
-        first.add("  Dr. Morgan ", " +977 555-0100 ", " ")
-        second.add("Dr. Avery", "", " avery@example.test ")
+        first.add("  Dr. Morgan ", " 9841234567 ", " ", "NP")
+        second.add("Dr. Avery", "", " avery@example.test ", "GB")
 
         val firstDoctor = first.observeDoctors().first().single()
         assertEquals("Dr. Morgan", firstDoctor.name)
-        assertEquals("+977 555-0100", firstDoctor.phone)
+        assertEquals("9841234567", firstDoctor.phone)
+        assertEquals("NP", firstDoctor.phoneRegion)
+        assertEquals("+977", firstDoctor.phoneDialingCode)
         assertNull(firstDoctor.email)
 
         val secondDoctor = second.observeDoctors().first().single()
         assertEquals("Dr. Avery", secondDoctor.name)
         assertNull(secondDoctor.phone)
+        assertNull(secondDoctor.phoneRegion)
+        assertNull(secondDoctor.phoneDialingCode)
         assertEquals("avery@example.test", secondDoctor.email)
     }
 
     @Test
     fun refusesMissingNamesAndMissingContactDetails() = runBlocking {
-        val missingName = runCatching { first.add(" ", "555-0100", "") }
-        val missingContact = runCatching { first.add("Dr. Morgan", "", " ") }
+        val missingName = runCatching { first.add(" ", "202-555-0101", "", "US") }
+        val missingContact = runCatching { first.add("Dr. Morgan", "", " ", "US") }
 
         assertTrue(missingName.exceptionOrNull() is IllegalArgumentException)
         assertTrue(missingContact.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(first.observeDoctors().first().isEmpty())
+    }
+
+    @Test
+    fun refusesInvalidSuppliedPhoneEvenWhenEmailIsPresent() = runBlocking {
+        val invalidPhone = runCatching {
+            first.add("Dr. Morgan", "+44 20 7946 0018", "morgan@example.test", "US")
+        }
+
+        assertTrue(invalidPhone.exceptionOrNull() is IllegalArgumentException)
         assertTrue(first.observeDoctors().first().isEmpty())
     }
 

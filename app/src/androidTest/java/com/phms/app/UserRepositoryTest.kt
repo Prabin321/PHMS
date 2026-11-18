@@ -48,7 +48,7 @@ class UserRepositoryTest {
         assertEquals("Avery@Example.test", account.email)
         assertEquals("NP", account.phoneRegion)
         assertEquals("+977", account.phoneDialingCode)
-        assertEquals("01-234567", account.phoneText)
+        assertEquals("9841234567", account.phoneText)
         val password = CredentialHash(account.passwordHash, account.passwordSalt)
         val answer = CredentialHash(account.securityAnswerHash, account.securityAnswerSalt)
         assertTrue(PasswordHasher.verify(" Health1! ", password))
@@ -93,5 +93,5 @@ class UserRepositoryTest {
         Room.databaseBuilder(context, PhmsDatabase::class.java, databaseName).build()
 
     private fun input(id: String = " Avery001 ", email: String = " Avery@Example.test ") =
-        RegistrationInput("Avery", "Morgan", id, email, "NP", "+977", " 01-234567 ", " Health1! ", "Birth city?", " Cedar ")
+        RegistrationInput("Avery", "Morgan", id, email, "NP", "+977", " 9841234567 ", " Health1! ", "Birth city?", " Cedar ")
 }

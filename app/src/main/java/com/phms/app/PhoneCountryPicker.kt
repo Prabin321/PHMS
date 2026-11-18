@@ -2,14 +2,17 @@ package com.phms.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,9 +28,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -61,24 +67,79 @@ internal fun filterPhoneCountries(countries: List<PhoneCountry>, query: String):
     }
 }
 
+internal fun defaultPhoneRegion(countries: List<PhoneCountry>, locale: Locale): String =
+    countries.firstOrNull { it.region == locale.country }?.region ?: "US"
+
 @Composable
-internal fun PhoneCountryPicker(
+internal fun InternationalPhoneField(
+    label: String,
+    selected: PhoneCountry,
+    countries: List<PhoneCountry>,
+    onSelect: (PhoneCountry) -> Unit,
+    value: String,
+    onValueChange: (String) -> Unit,
+    target: FormFieldTarget,
+    required: Boolean,
+    enabled: Boolean,
+    error: String?
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val countryPicker: @Composable (Modifier) -> Unit = { modifier ->
+            PhoneCountryPicker(selected, countries, onSelect, modifier, enabled, required)
+        }
+        val phoneField: @Composable (Modifier) -> Unit = { modifier ->
+            val fieldModifier = modifier.fillMaxWidth().then(target.modifier())
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(if (required) "$label *" else label) },
+                modifier = if (required) fieldModifier.requiredField() else fieldModifier,
+                enabled = enabled,
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                isError = error != null,
+                supportingText = if (error != null) ({ Text(error) }) else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next)
+            )
+        }
+        if (maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.4f) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                countryPicker(Modifier.weight(0.44f).padding(top = 8.dp))
+                phoneField(Modifier.weight(0.56f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                countryPicker(Modifier.fillMaxWidth())
+                phoneField(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneCountryPicker(
     selected: PhoneCountry,
     countries: List<PhoneCountry>,
     onSelect: (PhoneCountry) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean,
+    required: Boolean
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val buttonModifier = modifier.defaultMinSize(minHeight = 56.dp)
     OutlinedButton(
         onClick = { open = true },
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 56.dp).requiredField(),
+        modifier = if (required) buttonModifier.requiredField() else buttonModifier,
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Country or region *", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            Text(
+                if (required) "Country or region *" else "Country or region",
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center
+            )
             Text("${selected.flag} ${selected.dialingCode}", textAlign = TextAlign.Center)
             Text(
                 selected.name,

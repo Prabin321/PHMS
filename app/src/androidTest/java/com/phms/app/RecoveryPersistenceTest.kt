@@ -32,7 +32,7 @@ class RecoveryPersistenceTest {
                 val registered = UserRepository(database.userDao()).register(
                     RegistrationInput(
                         "Avery", "Morgan", "Avery001", "avery@example.test", "US", "+1",
-                        "555-0100", "OldHealth1!", birthCityQuestion, "Cedar"
+                        "202-555-0101", "OldHealth1!", birthCityQuestion, "Cedar"
                     )
                 ) as RegistrationResult.Success
                 database.userDao().incrementLoginFailures(registered.accountId)

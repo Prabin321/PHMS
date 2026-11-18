@@ -44,7 +44,7 @@ class LoginPersistenceTest {
                 old.version = 1
             }
             fun open() = Room.databaseBuilder(context, PhmsDatabase::class.java, name)
-                .addMigrations(PhmsDatabase.MIGRATION_1_2, PhmsDatabase.MIGRATION_2_3, PhmsDatabase.MIGRATION_3_4).build()
+                .addMigrations(PhmsDatabase.MIGRATION_1_2, PhmsDatabase.MIGRATION_2_3, PhmsDatabase.MIGRATION_3_4, PhmsDatabase.MIGRATION_4_5).build()
 
             val migrated = open()
             try {

@@ -28,7 +28,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -60,7 +59,7 @@ internal fun RegistrationScreen(
     val locale = Locale.getDefault()
     val phoneCountries = remember(locale) { loadPhoneCountries(locale) }
     var phoneCountryRegion by rememberSaveable {
-        mutableStateOf(if (phoneCountries.any { it.region == locale.country }) locale.country else "US")
+        mutableStateOf(defaultPhoneRegion(phoneCountries, locale))
     }
     val phoneCountry = phoneCountries.first { it.region == phoneCountryRegion }
     var userID by rememberSaveable { mutableStateOf("") }
@@ -73,7 +72,11 @@ internal fun RegistrationScreen(
     val firstNameError = requiredError(firstName, "First name is required")
     val lastNameError = requiredError(lastName, "Last name is required")
     val emailError = requiredError(email, "Email is required")
-    val phoneError = requiredError(phoneNumber, "Phone number is required")
+    val phoneError = when {
+        phoneNumber.isBlank() -> "Phone number is required"
+        !isValidPhoneNumber(phoneNumber, phoneCountry.region) -> INVALID_PHONE_MESSAGE
+        else -> null
+    }
     val userIdError = registrationUserIdError(userID.trim())
     val passwordError = registrationPasswordError(password)
     val confirmationError = when {
@@ -175,46 +178,24 @@ internal fun RegistrationScreen(
             error = emailError.takeIf { submitted },
             keyboardType = KeyboardType.Email
         )
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val countryPicker: @Composable (Modifier) -> Unit = { modifier ->
-                PhoneCountryPicker(
-                    selected = phoneCountry,
-                    enabled = !saving,
-                    countries = phoneCountries,
-                    onSelect = { country ->
-                        phoneCountryRegion = country.region
-                        edit()
-                    },
-                    modifier = modifier
-                )
-            }
-            val phoneField: @Composable (Modifier) -> Unit = { modifier ->
-                RegistrationField(
-                    label = "Phone Number",
-                    target = targets.getValue(RegistrationInputField.Phone),
-                    enabled = !saving,
-                    value = phoneNumber,
-                    onValueChange = {
-                        phoneNumber = it
-                        edit()
-                    },
-                    error = phoneError.takeIf { submitted },
-                    keyboardType = KeyboardType.Phone,
-                    modifier = modifier
-                )
-            }
-            if (maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.4f) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    countryPicker(Modifier.weight(0.44f).padding(top = 8.dp))
-                    phoneField(Modifier.weight(0.56f))
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    countryPicker(Modifier.fillMaxWidth())
-                    phoneField(Modifier.fillMaxWidth())
-                }
-            }
-        }
+        InternationalPhoneField(
+            label = "Phone Number",
+            selected = phoneCountry,
+            countries = phoneCountries,
+            onSelect = {
+                phoneCountryRegion = it.region
+                edit()
+            },
+            value = phoneNumber,
+            onValueChange = {
+                phoneNumber = it
+                edit()
+            },
+            target = targets.getValue(RegistrationInputField.Phone),
+            required = true,
+            enabled = !saving,
+            error = phoneError.takeIf { submitted }
+        )
         RegistrationField(
             label = "User ID",
             target = targets.getValue(RegistrationInputField.UserId),

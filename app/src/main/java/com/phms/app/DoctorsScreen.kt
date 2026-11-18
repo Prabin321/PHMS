@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.phms.app.data.DoctorRepository
 import com.phms.app.data.DoctorValidation
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
@@ -81,6 +82,10 @@ private fun AddDoctorForm(
     var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
+    val locale = Locale.getDefault()
+    val countries = remember(locale) { loadPhoneCountries(locale) }
+    var phoneRegion by rememberSaveable { mutableStateOf(defaultPhoneRegion(countries, locale)) }
+    val selectedCountry = countries.first { it.region == phoneRegion }
     var submitted by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val nameTarget = remember { FormFieldTarget() }
@@ -88,6 +93,9 @@ private fun AddDoctorForm(
     val scope = rememberCoroutineScope()
     val nameError = DoctorValidation.nameError(name)
     val contactError = DoctorValidation.contactError(phone, email)
+    val phoneError = remember(phone, phoneRegion) {
+        INVALID_PHONE_MESSAGE.takeIf { phone.isNotBlank() && !isValidPhoneNumber(phone, phoneRegion) }
+    }
 
     Text("Add doctor", style = MaterialTheme.typography.headlineMedium)
     RequiredFieldsNote()
@@ -103,17 +111,17 @@ private fun AddDoctorForm(
         supportingText = nameError?.takeIf { submitted }?.let { message -> { Text(message) } },
         shape = MaterialTheme.shapes.medium
     )
-    OutlinedTextField(
+    InternationalPhoneField(
+        label = "Phone",
+        selected = selectedCountry,
+        countries = countries,
+        onSelect = { phoneRegion = it.region },
         value = phone,
         onValueChange = { phone = it },
-        label = { Text("Phone") },
-        modifier = phoneTarget.modifier().fillMaxWidth(),
+        target = phoneTarget,
+        required = false,
         enabled = !saving,
-        singleLine = true,
-        isError = submitted && contactError != null,
-        supportingText = contactError?.takeIf { submitted }?.let { message -> { Text(message) } },
-        shape = MaterialTheme.shapes.medium,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+        error = (contactError ?: phoneError).takeIf { submitted }
     )
     OutlinedTextField(
         value = email,
@@ -139,13 +147,13 @@ private fun AddDoctorForm(
             submitted = true
             when {
                 nameError != null -> nameTarget.reveal(scope)
-                contactError != null -> phoneTarget.reveal(scope)
+                contactError != null || phoneError != null -> phoneTarget.reveal(scope)
                 else -> {
                     failed = false
                     onSaving(true)
                     scope.launch {
                         try {
-                            repository.add(name, phone, email)
+                            repository.add(name, phone, email, phoneRegion)
                             onSaved()
                         } catch (_: SQLiteException) {
                             failed = true

@@ -2,7 +2,8 @@ package com.phms.app.data
 
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
-import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.phms.app.isValidPhoneNumber
+import com.phms.app.phoneDialingCodeForRegion
 import com.phms.app.registrationPasswordError
 import com.phms.app.registrationUserIdError
 import com.phms.app.security.PasswordHasher
@@ -38,11 +39,11 @@ internal class UserRepository(private val dao: UserDao) {
     suspend fun register(input: RegistrationInput): RegistrationResult {
         val userId = input.userId.trim()
         val email = input.email.trim()
-        val countryCode = PhoneNumberUtil.getInstance().getCountryCodeForRegion(input.phoneRegion)
+        val dialingCode = phoneDialingCodeForRegion(input.phoneRegion)
         if (
             input.firstName.isBlank() || input.lastName.isBlank() ||
-            email.isBlank() || input.phoneText.isBlank() ||
-            countryCode == 0 || input.phoneDialingCode != "+$countryCode" ||
+            email.isBlank() || dialingCode != input.phoneDialingCode ||
+            !isValidPhoneNumber(input.phoneText, input.phoneRegion) ||
             registrationUserIdError(userId) != null || registrationPasswordError(input.password) != null ||
             input.securityQuestion.isBlank() || input.securityAnswer.isBlank()
         ) {

@@ -2,6 +2,7 @@ package com.phms.app
 
 import android.app.Application
 import android.database.sqlite.SQLiteException
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +19,7 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
     // Activity recreation reuses the ViewModel. The process owns the operation counters and session.
     private val loginService = service(application)
     val currentUserId = session.currentUserId
+    val expiresAt = session.expiresAt
 
     var loading by mutableStateOf(false)
         private set
@@ -63,8 +65,18 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
         session.logout()
     }
 
+    fun recordActivity() {
+        session.recordInteraction()
+    }
+
+    fun checkExpiry() {
+        if (session.expireIfIdle()) clearFeedback()
+    }
+
+    fun remainingIdleMillis(): Long? = session.remainingIdleMillis()
+
     private companion object {
-        val session = SessionManager()
+        val session = SessionManager(SystemClock::elapsedRealtime)
         private var loginService: LoginService? = null
 
         @Synchronized

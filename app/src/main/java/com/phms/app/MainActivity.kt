@@ -1,6 +1,7 @@
 package com.phms.app
 
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import com.phms.app.data.RegistrationResult
 import com.phms.app.ui.theme.PHMSTheme
+import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
 
@@ -37,6 +40,35 @@ class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
     private val login by viewModels<LoginViewModel>()
     private val recovery by viewModels<RecoveryViewModel>()
+
+    private var foreground by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        login.checkExpiry()
+        foreground = true
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (foreground) login.recordActivity()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // onUserInteraction covers touch-down. A long drag can continue across the idle boundary.
+        if (foreground && event.actionMasked == MotionEvent.ACTION_MOVE) login.recordActivity()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (foreground && event.actionMasked == MotionEvent.ACTION_SCROLL) login.recordActivity()
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +79,26 @@ class MainActivity : ComponentActivity() {
             var passwordResetSucceeded by rememberSaveable { mutableStateOf(false) }
             val result = registration.result
             val activeUserId by login.currentUserId.collectAsState()
+
+            val deadline by login.expiresAt.collectAsState()
+
+            LaunchedEffect(foreground, deadline) {
+                if (foreground) {
+                    while (true) {
+                        val remaining = login.remainingIdleMillis() ?: break
+                        if (remaining > 0) delay(remaining)
+                        login.checkExpiry()
+                    }
+                }
+            }
+
+            LaunchedEffect(activeUserId) {
+                if (activeUserId != null) {
+                    registrationSucceeded = false
+                    passwordResetSucceeded = false
+                    page = AuthPage.Login
+                }
+            }
 
             LaunchedEffect(result) {
                 if (result is RegistrationResult.Success) {
@@ -92,9 +144,8 @@ class MainActivity : ComponentActivity() {
                 page = AuthPage.Login
                 login.logout()
             }
-            BackHandler(enabled = activeUserId != null || page != AuthPage.Welcome) {
+            BackHandler(enabled = activeUserId == null && page != AuthPage.Welcome) {
                 when {
-                    activeUserId != null -> logout()
                     page == AuthPage.Registration -> returnToLogin()
                     page == AuthPage.Recovery -> exitRecovery()
                     else -> returnToWelcome()
@@ -122,7 +173,11 @@ class MainActivity : ComponentActivity() {
                             .imePadding()
                     ) {
                         if (activeUserId != null) {
-                            AuthenticatedScreen(onLogout = logout)
+                            if (foreground) {
+                                key(activeUserId) {
+                                    AuthenticatedScreen(onLogout = logout, onInteraction = login::recordActivity)
+                                }
+                            }
                         } else {
                             Crossfade(targetState = page, label = "Authentication screen") { screen ->
                                 when (screen) {

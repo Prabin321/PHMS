@@ -6,10 +6,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -116,12 +117,12 @@ internal fun InternationalPhoneField(
         }
         if (maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.4f) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                countryPicker(Modifier.weight(0.44f).padding(top = 8.dp))
-                phoneField(Modifier.weight(0.56f))
+                countryPicker(Modifier.padding(top = 8.dp))
+                phoneField(Modifier.weight(1f))
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                countryPicker(Modifier.fillMaxWidth())
+                countryPicker(Modifier)
                 phoneField(Modifier.fillMaxWidth())
             }
         }
@@ -138,7 +139,9 @@ private fun PhoneCountryPicker(
     required: Boolean
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val buttonModifier = modifier.defaultMinSize(minHeight = 56.dp)
+    val buttonModifier = modifier
+        .defaultMinSize(minHeight = 56.dp)
+        .semantics { contentDescription = "Country or region: ${selected.name}, ${selected.dialingCode}" }
     OutlinedButton(
         onClick = { open = true },
         enabled = enabled,
@@ -146,19 +149,7 @@ private fun PhoneCountryPicker(
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                if (required) "Country or region *" else "Country or region",
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center
-            )
-            Text("${selected.flag} ${selected.dialingCode}", textAlign = TextAlign.Center)
-            Text(
-                selected.name,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center
-            )
-        }
+        Text("${selected.flag} ${selected.dialingCode}", textAlign = TextAlign.Center, maxLines = 1)
     }
 
     if (open) {
@@ -171,7 +162,7 @@ private fun PhoneCountryPicker(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Choose country or region",
+                        "Country or region",
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge
                     )

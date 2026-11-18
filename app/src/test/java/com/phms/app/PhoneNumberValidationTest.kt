@@ -8,6 +8,21 @@ import org.junit.Test
 
 class PhoneNumberValidationTest {
     @Test
+    fun usesTheSelectedRegionsNationalLengthAndFormattingRules() {
+        assertEquals("(202) 555-0123", nationalPhoneNumber("+1 202 555 0123", "US"))
+        assertEquals("+12025550123", validatedPhoneNumber("2025550123", "US")?.e164)
+        for (input in listOf("202356127", "+1 202356127")) {
+            assertEquals(INVALID_PHONE_MESSAGE, phoneNumberError(input, "US"))
+            assertNull(nationalPhoneNumber(input, "US"))
+            assertNull(validatedPhoneNumber(input, "US"))
+        }
+
+        // Kathmandu fixed lines can have eight national significant digits.
+        assertEquals("01-4278000", nationalPhoneNumber("+977 1 427 8000", "NP"))
+        assertEquals("+97714278000", validatedPhoneNumber("01-4278000", "NP")?.e164)
+    }
+
+    @Test
     fun formatsNationalDisplayAndCanonicalStorageForUsAndNepal() {
         assertEquals("(254) 625-5368", nationalPhoneNumber("2546255368", "US"))
         assertEquals("+12546255368", validatedPhoneNumber("(254) 625-5368", "US")?.e164)

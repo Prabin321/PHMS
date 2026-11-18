@@ -99,6 +99,8 @@ private fun AddDoctorForm(
     val phoneError = remember(phone, phoneRegion) {
         if (phone.isBlank()) null else phoneNumberError(phone, phoneRegion)
     }
+    val phoneLabel = if (email.isNotBlank() && emailError == null) "Phone (optional)" else "Phone"
+    val emailLabel = if (phone.isNotBlank() && phoneError == null) "Email (optional)" else "Email"
 
     Text("Add doctor", style = MaterialTheme.typography.headlineMedium)
     RequiredFieldsNote()
@@ -115,7 +117,7 @@ private fun AddDoctorForm(
         shape = MaterialTheme.shapes.medium
     )
     InternationalPhoneField(
-        label = "Phone",
+        label = phoneLabel,
         selected = selectedCountry,
         countries = countries,
         onSelect = { phoneRegion = it.region },
@@ -129,7 +131,7 @@ private fun AddDoctorForm(
     OutlinedTextField(
         value = email,
         onValueChange = { email = it },
-        label = { Text("Email") },
+        label = { Text(emailLabel) },
         modifier = emailTarget.modifier().fillMaxWidth(),
         enabled = !saving,
         singleLine = true,

@@ -2,9 +2,12 @@ package com.phms.app
 
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -20,10 +23,47 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.Locale
 
 class DoctorContactValidationTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun optionalLabelsFollowValidContactValues() {
+        val repository = DoctorRepository(FakeDoctorDao(), 7)
+        compose.setContent { PHMSTheme { DoctorsScreen(repository, onExit = {}) } }
+        compose.onNodeWithText("Add doctor").performClick()
+
+        val phone = compose.onNode(hasSetTextAction() and hasText("Phone"))
+        val email = compose.onNode(hasSetTextAction() and hasText("Email"))
+        val optionalPhone = compose.onNode(hasSetTextAction() and hasText("Phone (optional)"))
+        val optionalEmail = compose.onNode(hasSetTextAction() and hasText("Email (optional)"))
+        phone.assertExists()
+        email.assertExists()
+        optionalPhone.assertDoesNotExist()
+        optionalEmail.assertDoesNotExist()
+
+        val us = loadPhoneCountries(Locale.getDefault()).single { it.region == "US" }
+        compose.onNodeWithContentDescription("Country or region:", substring = true)
+            .performScrollTo()
+            .performClick()
+        compose.onNode(hasSetTextAction() and hasText("Search name or dialing code"))
+            .performTextInput(us.name)
+        compose.onNode(hasText(us.name) and hasAnyAncestor(isDialog())).performClick()
+
+        phone.performScrollTo().performTextInput("2025550101")
+        optionalEmail.assertExists()
+        phone.performTextReplacement("12")
+        email.assertExists()
+        optionalEmail.assertDoesNotExist()
+
+        email.performScrollTo().performTextInput("morgan@example.test")
+        optionalPhone.assertExists()
+        email.performTextReplacement("morgan.example.test")
+        phone.assertExists()
+        optionalPhone.assertDoesNotExist()
+    }
 
     @Test
     fun missingContactsShowGroupErrorAndMalformedEmailShowsOnlyInlineError() {

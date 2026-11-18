@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -51,14 +53,13 @@ internal fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
-    var forgotIdRequested by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val identifierTarget = remember { FormFieldTarget() }
     val passwordTarget = remember { FormFieldTarget() }
     val identifierMissing = submitted && identifier.isBlank()
     val passwordMissing = submitted && password.isEmpty()
-    val operationEnded = result == LoginResult.RecoveryRequired
+    val operationEnded = result.loginOperationEnded
     val submit: () -> Unit = {
         if (!loading && !operationEnded) {
             submitted = true
@@ -132,10 +133,29 @@ internal fun LoginScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() })
         )
-        TextButton(onClick = onForgotPassword, enabled = !loading) { Text("Forgot password?") }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(
+                onClick = onForgotPassword,
+                enabled = !loading,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Forgot password?") }
+            TextButton(
+                onClick = {},
+                enabled = false,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Forgot username?") }
+        }
+        Text(
+            "Username recovery is not available yet",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         val error = when (result) {
-            is LoginResult.Rejected, LoginResult.Unavailable -> "Operation failed, please try again"
-            LoginResult.RecoveryRequired -> "Operation failed. Please use Forgot Password."
+            is LoginResult.Rejected -> "Incorrect username or password"
+            LoginResult.Unavailable -> "Operation failed, please try again"
             else -> null
         }
         if (error != null) {
@@ -149,6 +169,11 @@ internal fun LoginScreen(
             Text("New login attempt started.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (operationEnded) {
+            Text(
+                "Operation failed. Please use Forgot Password.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error
+            )
             Button(
                 onClick = {
                     password = ""
@@ -169,13 +194,11 @@ internal fun LoginScreen(
                 Text("Submit")
             }
         }
-        TextButton(onClick = { forgotIdRequested = true }, enabled = !loading) {
-            Text("Forgot ID")
-        }
-        if (forgotIdRequested) {
-            Text("User ID recovery is not available yet.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-        TextButton(onClick = onRegister, enabled = !loading) { Text("Create Account") }
+        TextButton(
+            onClick = onRegister,
+            enabled = !loading,
+            modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)
+        ) { Text("Create account") }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack, enabled = !loading) { Text("Cancel") }
             TextButton(onClick = onBack, enabled = !loading) { Text("Exit screen") }

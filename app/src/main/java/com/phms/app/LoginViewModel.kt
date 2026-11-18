@@ -30,7 +30,7 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun restart(identifier: String) {
-        if (result == LoginResult.RecoveryRequired) runOperation { loginService.restart(identifier) }
+        if (result.loginOperationEnded) runOperation { loginService.restart(identifier) }
     }
 
     private fun runOperation(operation: suspend () -> LoginResult) {

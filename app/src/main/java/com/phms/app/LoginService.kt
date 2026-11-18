@@ -18,6 +18,9 @@ internal sealed interface LoginResult {
     data object Unavailable : LoginResult
 }
 
+internal val LoginResult?.loginOperationEnded: Boolean
+    get() = this == LoginResult.RecoveryRequired || (this is LoginResult.Rejected && failedAttempts >= 3)
+
 internal class LoginService(
     private val store: LoginStore,
     private val session: SessionManager,
@@ -47,7 +50,7 @@ internal class LoginService(
         } else {
             (failedAttempts + 1).also { unknownFailures[key] = it }
         }
-        if (count >= 3) LoginResult.RecoveryRequired else LoginResult.Rejected(count)
+        LoginResult.Rejected(count)
     }
 
     suspend fun restart(identifier: String): LoginResult = operations.withLock {

@@ -38,7 +38,7 @@ class LoginServiceTest {
         assertEquals(LoginResult.Rejected(1), login.submit("Avery001", "wrong"))
         assertEquals(LoginResult.Rejected(2), login.submit("avery@example.test", "wrong"))
         val reopened = LoginService(store, session)
-        assertEquals(LoginResult.RecoveryRequired, reopened.submit("AVERY001", "wrong"))
+        assertEquals(LoginResult.Rejected(3), reopened.submit("AVERY001", "wrong"))
         assertEquals(3, store.failedAttempts)
         assertEquals(emptyList<Pair<Long, Long>>(), store.logs)
         assertNull(session.currentUserId.value)
@@ -55,7 +55,7 @@ class LoginServiceTest {
     fun unknownIdentifierFailuresAreNormalizedAndNeverCreateSession() = runBlocking {
         assertEquals(LoginResult.Rejected(1), login.submit(" Unknown ", "wrong"))
         assertEquals(LoginResult.Rejected(2), login.submit("UNKNOWN", "wrong"))
-        assertEquals(LoginResult.RecoveryRequired, login.submit("unknown", "wrong"))
+        assertEquals(LoginResult.Rejected(3), login.submit("unknown", "wrong"))
         assertEquals(LoginResult.Rejected(1), login.submit("other", "wrong"))
         assertEquals(LoginResult.Rejected(1), LoginService(store, session).submit("unknown", "wrong"))
         assertEquals(LoginResult.Restarted, login.restart("UNKNOWN"))

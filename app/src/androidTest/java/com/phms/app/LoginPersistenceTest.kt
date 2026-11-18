@@ -52,7 +52,7 @@ class LoginPersistenceTest {
                 val login = LoginService(RoomLoginStore(migrated), session)
                 assertEquals(LoginResult.Rejected(1), login.submit(" AVERY001 ", "wrong"))
                 assertEquals(LoginResult.Rejected(2), login.submit("avery@example.test", "wrong"))
-                assertEquals(LoginResult.RecoveryRequired, login.submit("avery001", "wrong"))
+                assertEquals(LoginResult.Rejected(3), login.submit("avery001", "wrong"))
                 assertNull(session.currentUserId.value)
                 assertNull(migrated.loginLogDao().latestForUser(7L))
             } finally {

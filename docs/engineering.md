@@ -327,7 +327,7 @@ Every protected Compose route (including Dashboard and health records) must chec
 2. For a registered account, store its failed count in SQLite. User ID and email share that account's count. For an unknown account, count failures by normalized identifier in process memory. These are implementation decisions about counter scope and lifetime.
 3. The first two failures permit retries. The third ends the login operation and recommends password recovery. By approved implementation decision, the ended operation refuses further password checks until **Start new login attempt** is selected. The action clears the operation counter and password field, and requires a separate Submit. A registered account retains its ended operation across app restarts and across ID/email aliases. Unknown-account operations last only for the process lifetime. The SRA recommends recovery; it does not define this restart rule.
 4. On success, reset the account counter and insert a timestamp into `login_logs` in one Room transaction. Start the process-memory session with the account ID after that transaction commits.
-5. Use the same failure feedback for wrong passwords and unknown identifiers. Keep credentials and account identifiers out of logs.
+5. Show “Incorrect username or password” for a wrong password or unknown identifier on each failed credential check. On the third, also show the recovery guidance. An already-ended operation shows only the recovery guidance because no password is checked. Technical failures keep the generic operation-failure message. This wording is an implementation decision. REG-002 specifies the attempt limit and recovery recommendation without prescribing credential-rejection wording. Keep credentials and account identifiers out of logs.
 
 **Forgot password (REG-003).** Verify normalized User ID and registered email with the salted hash of the registered security answer. Only then offer the replacement-password form. A successful update atomically replaces the password hash and salt, clears both login and recovery counts and the lock timestamp, and returns to Login. Cancel and Exit abandon verification. Forgot ID remains pending.
 
@@ -404,8 +404,9 @@ Use these exact strings (from the SRA) in `strings.xml`:
 | Situation | Text |
 | --- | --- |
 | Registration success | Registration successful |
-| Any registration / login / reset failure | Operation failed, please try again |
-| Third failed login | Operation failed. Please use Forgot Password. |
+| Registration or reset operation failure, or technical login failure | Operation failed, please try again |
+| Wrong login password or unknown identifier | Incorrect username or password |
+| Third failed login or submission to an ended operation | Operation failed. Please use Forgot Password. |
 | Search with no matches | No results found |
 | Message sent | Message sent |
 | Invalid message recipient | Invalid contact, please retry |

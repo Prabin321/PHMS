@@ -307,7 +307,7 @@ Every protected Compose route (including Dashboard and health records) must chec
 
 - User ID and email each have an independent unique Room index on their own lookup key. Trim surrounding whitespace and lowercase each key with `Locale.ROOT`. Preserve the trimmed capitalization for display. Passwords are hashed exactly as entered.
 - Replace the universal 10-digit rule with a selected country or region and nonblank phone text. Store the region, dialing code, and trimmed phone text separately. This policy does not verify the telephone number.
-- The account-only database starts with the version 1 `users` table. The profile, session-counter, and health fields proposed in §3 describe future schema work. Credential hashes and salts are stored as binary values.
+- The account-only database started with the version 1 `users` table. Version 2 preserves those rows and adds a login-attempt counter and login timestamps. The profile, session-counter, and health fields proposed in §3 describe future schema work. Credential hashes and salts are stored as binary values.
 - `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, `InvalidInput`, `CredentialFailure`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert triggers registration success and a return to Login.
 
 **Checkpoint verification.** The earlier Submit action that appeared to do nothing was in Android Studio's `RegistrationScreenPreview`. The preview uses the default no-op `onSubmit` callback. Running the app configuration successfully saved the account and returned to Login with “Registration successful,” as reported by the developer. Visual verification of the new welcome animation and screen transitions is pending.
@@ -322,11 +322,12 @@ Every protected Compose route (including Dashboard and health records) must chec
 | Phone | Supported country or region selection and nonblank phone text, with no universal length restriction |
 | Names | Not blank |
 
-**Login flow:**
-1. Find user by `loginId` or `email` (both lowercase).
-2. If not found or wrong password: increment `failedLoginCount`. If the count is now 3, show "Operation failed. Please use Forgot Password." and block login for that account until a successful password reset (team to confirm). Otherwise show "Operation failed, please try again".
-3. If correct and `failedLoginCount < 3`: reset count to 0, insert `login_logs` row, start session, open Dashboard.
-4. Do not reveal whether the User ID or the password was wrong.
+**Login flow (REG-002):**
+1. Find one account by its normalized `loginIdKey` or `emailKey`. Verify the password exactly as entered. Reject an ambiguous identifier rather than selecting an account arbitrarily.
+2. For a registered account, store its failed count in SQLite. User ID and email share that account's count. For an unknown account, count failures by normalized identifier in process memory. These are implementation decisions about counter scope and lifetime.
+3. The first two failures permit retries. The third ends the login operation and recommends password recovery. By approved implementation decision, the ended operation refuses further password checks until **Start new login attempt** is selected. The action clears the operation counter and password field, and requires a separate Submit. A registered account retains its ended operation across app restarts and across ID/email aliases. Unknown-account operations last only for the process lifetime. The SRA recommends recovery; it does not define this restart rule.
+4. On success, reset the account counter and insert a timestamp into `login_logs` in one Room transaction. Start the process-memory session with the account ID after that transaction commits.
+5. Use the same failure feedback for wrong passwords and unknown identifiers. Keep credentials and account identifiers out of logs.
 
 **Forgot password:** verify User ID + e-mail + security answer (hash compare). Each failure increments `failedResetCount`; at 3, set `resetLockedUntil = now + 15 minutes` (duration: team to confirm). On success: save new password (validated), reset both counters to 0, return to Login.
 
@@ -519,4 +520,4 @@ Use these exact strings (from the SRA) in `strings.xml`:
 7. **Tests:** Room in-memory DAO tests, multi-user read/update/delete isolation, new-user registration persistence, password hash verification, cold-start-login requirement, manual logout, inactivity expiry and worker independence.
 8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
 
-**Checkpoint scope.** The registration working branch implements the shared account table, DAO, password hashing, and registration repository. Login authentication, sessions, and health modules remain planned.
+**Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with manual sign-out. Password recovery, inactivity expiry, and health modules remain planned. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.

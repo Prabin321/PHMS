@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ private enum class AuthPage { Welcome, Login, Registration }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
+    private val login by viewModels<LoginViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
             var page by rememberSaveable { mutableStateOf(AuthPage.Welcome) }
             var registrationSucceeded by rememberSaveable { mutableStateOf(false) }
             val result = registration.result
+            val activeUserId by login.currentUserId.collectAsState()
 
             LaunchedEffect(result) {
                 if (result is RegistrationResult.Success) {
@@ -58,11 +61,23 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val returnToWelcome: () -> Unit = {
-                registrationSucceeded = false
-                page = AuthPage.Welcome
+                if (!login.loading) {
+                    login.clearFeedback()
+                    registrationSucceeded = false
+                    page = AuthPage.Welcome
+                }
             }
-            BackHandler(enabled = page != AuthPage.Welcome) {
-                if (page == AuthPage.Registration) returnToLogin() else returnToWelcome()
+            val logout: () -> Unit = {
+                registrationSucceeded = false
+                page = AuthPage.Login
+                login.logout()
+            }
+            BackHandler(enabled = activeUserId != null || page != AuthPage.Welcome) {
+                when {
+                    activeUserId != null -> logout()
+                    page == AuthPage.Registration -> returnToLogin()
+                    else -> returnToWelcome()
+                }
             }
 
             val darkTheme = isSystemInDarkTheme()
@@ -85,27 +100,37 @@ class MainActivity : ComponentActivity() {
                             .consumeWindowInsets(padding)
                             .imePadding()
                     ) {
-                        Crossfade(targetState = page, label = "Authentication screen") { screen ->
-                            when (screen) {
-                                AuthPage.Welcome -> WelcomeScreen(
-                                    onLogin = { page = AuthPage.Login },
-                                    onRegister = { page = AuthPage.Registration }
-                                )
-                                AuthPage.Login -> LoginScreen(
-                                    registrationSucceeded = registrationSucceeded,
-                                    onBack = returnToWelcome,
-                                    onRegister = {
-                                        registrationSucceeded = false
-                                        page = AuthPage.Registration
-                                    }
-                                )
-                                AuthPage.Registration -> RegistrationScreen(
-                                    saving = registration.isSaving || result is RegistrationResult.Success,
-                                    saveFailed = result != null && result !is RegistrationResult.Success,
-                                    onSubmit = registration::submit,
-                                    onEdit = registration::clearResult,
-                                    onExit = returnToLogin
-                                )
+                        if (activeUserId != null) {
+                            AuthenticatedScreen(onLogout = logout)
+                        } else {
+                            Crossfade(targetState = page, label = "Authentication screen") { screen ->
+                                when (screen) {
+                                    AuthPage.Welcome -> WelcomeScreen(
+                                        onLogin = { page = AuthPage.Login },
+                                        onRegister = { page = AuthPage.Registration }
+                                    )
+                                    AuthPage.Login -> LoginScreen(
+                                        registrationSucceeded = registrationSucceeded,
+                                        loading = login.loading,
+                                        result = login.result,
+                                        onSubmit = login::submit,
+                                        onEdit = login::clearFeedback,
+                                        onRestart = login::restart,
+                                        onBack = returnToWelcome,
+                                        onRegister = {
+                                            login.clearFeedback()
+                                            registrationSucceeded = false
+                                            page = AuthPage.Registration
+                                        }
+                                    )
+                                    AuthPage.Registration -> RegistrationScreen(
+                                        saving = registration.isSaving || result is RegistrationResult.Success,
+                                        saveFailed = result != null && result !is RegistrationResult.Success,
+                                        onSubmit = registration::submit,
+                                        onEdit = registration::clearResult,
+                                        onExit = returnToLogin
+                                    )
+                                }
                             }
                         }
                     }

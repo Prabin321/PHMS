@@ -1,15 +1,20 @@
 package com.phms.app.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
+import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(
     tableName = "users",
@@ -30,7 +35,8 @@ internal data class UserEntity(
     val passwordSalt: ByteArray,
     val securityQuestion: String,
     val securityAnswerHash: ByteArray,
-    val securityAnswerSalt: ByteArray
+    val securityAnswerSalt: ByteArray,
+    @ColumnInfo(defaultValue = "0") val failedLoginCount: Int = 0
 )
 
 @Dao
@@ -38,16 +44,72 @@ internal interface UserDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(user: UserEntity): Long
 
-    @androidx.room.Query("SELECT * FROM users WHERE id = :id")
+    @Query("SELECT * FROM users WHERE id = :id")
     suspend fun findById(id: Long): UserEntity?
+
+    @Query("""
+        SELECT id, passwordHash, passwordSalt, failedLoginCount FROM users
+        WHERE loginIdKey = :key OR emailKey = :key LIMIT 2
+    """)
+    suspend fun findLoginAccounts(key: String): List<LoginAccount>
+
+    @Query("UPDATE users SET failedLoginCount = MIN(failedLoginCount + 1, 3) WHERE id = :id")
+    suspend fun incrementLoginFailures(id: Long)
+
+    @Query("UPDATE users SET failedLoginCount = 0 WHERE id = :id AND failedLoginCount < 3")
+    suspend fun resetLoginFailures(id: Long): Int
+
+    @Query("UPDATE users SET failedLoginCount = 0 WHERE id = :id AND failedLoginCount >= 3")
+    suspend fun restartLoginOperation(id: Long): Int
 }
 
-@Database(entities = [UserEntity::class], version = 1, exportSchema = true)
+@Entity(
+    tableName = "login_logs",
+    foreignKeys = [ForeignKey(
+        entity = UserEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["userId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("userId")]
+)
+internal data class LoginLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val userId: Long,
+    val loggedInAt: Long
+)
+
+@Dao
+internal interface LoginLogDao {
+    @Insert
+    suspend fun insert(log: LoginLogEntity)
+
+    @Query("SELECT * FROM login_logs WHERE userId = :userId ORDER BY id DESC LIMIT 1")
+    suspend fun latestForUser(userId: Long): LoginLogEntity?
+}
+
+@Database(entities = [UserEntity::class, LoginLogEntity::class], version = 2, exportSchema = true)
 internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
+    abstract fun loginLogDao(): LoginLogDao
 
     companion object {
         const val NAME = "phms.db"
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN failedLoginCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS login_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        loggedInAt INTEGER NOT NULL,
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_login_logs_userId ON login_logs(userId)")
+            }
+        }
+
         @Volatile private var instance: PhmsDatabase? = null
 
         fun get(context: Context): PhmsDatabase = instance ?: synchronized(this) {
@@ -55,7 +117,7 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 context.applicationContext,
                 PhmsDatabase::class.java,
                 NAME
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }

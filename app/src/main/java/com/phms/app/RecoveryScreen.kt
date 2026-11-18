@@ -39,6 +39,7 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
     val stage = model.stage
     var userId by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
+    var question by rememberSaveable { mutableStateOf("") }
     var answer by remember(stage) { mutableStateOf("") }
     var password by remember(stage) { mutableStateOf("") }
     var confirmation by remember(stage) { mutableStateOf("") }
@@ -48,9 +49,10 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
     val scope = rememberCoroutineScope()
     val firstField = remember { FormFieldTarget() }
     val secondField = remember { FormFieldTarget() }
+    val questionField = remember { FormFieldTarget() }
+    val answerField = remember { FormFieldTarget() }
     val hasMissingFields = when (stage) {
-        RecoveryStage.Identify -> userId.isBlank() || email.isBlank()
-        is RecoveryStage.Answer -> answer.isBlank()
+        RecoveryStage.Identify -> userId.isBlank() || email.isBlank() || question.isBlank() || answer.isBlank()
         is RecoveryStage.Replace -> password.isBlank() || confirmation.isEmpty()
         RecoveryStage.Complete -> false
     }
@@ -67,9 +69,10 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
                 RecoveryStage.Identify -> when {
                     userId.isBlank() -> firstField
                     email.isBlank() -> secondField
+                    question.isBlank() -> questionField
+                    answer.isBlank() -> answerField
                     else -> null
                 }
-                is RecoveryStage.Answer -> firstField.takeIf { answer.isBlank() }
                 is RecoveryStage.Replace -> when {
                     passwordError != null -> firstField
                     confirmationError != null -> secondField
@@ -82,8 +85,7 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
             } else {
                 focus.clearFocus()
                 when (stage) {
-                    RecoveryStage.Identify -> model.identify(userId, email)
-                    is RecoveryStage.Answer -> model.verify(answer)
+                    RecoveryStage.Identify -> model.verify(userId, email, question, answer)
                     is RecoveryStage.Replace -> model.reset(password, confirmation)
                     RecoveryStage.Complete -> Unit
                 }
@@ -102,19 +104,25 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
 
         when (stage) {
             RecoveryStage.Identify -> {
-                Text("Enter the User ID and email you registered with.")
+                Text("Enter your registered details and select the security question you chose.")
                 RecoveryField("User ID", firstField, userId, { userId = it; model.clearFailure() }, !model.loading,
                     error = "Enter your User ID".takeIf { submitted && userId.isBlank() })
                 RecoveryField("Registered email", secondField, email, { email = it; model.clearFailure() }, !model.loading,
                     error = "Enter your registered email".takeIf { submitted && email.isBlank() },
-                    keyboardType = KeyboardType.Email, onDone = submit)
-            }
-            is RecoveryStage.Answer -> {
-                Text(stage.question, style = MaterialTheme.typography.titleMedium)
-                RecoveryField("Security answer", firstField, answer, { answer = it; model.clearFailure() },
+                    keyboardType = KeyboardType.Email)
+                SecurityQuestionSelector(
+                    selected = question,
+                    onSelect = {
+                        question = it
+                        model.clearFailure()
+                    },
+                    target = questionField,
+                    enabled = !model.loading,
+                    error = "Select your security question".takeIf { submitted && question.isBlank() }
+                )
+                RecoveryField("Security answer", answerField, answer, { answer = it; model.clearFailure() },
                     !model.loading, error = "Enter your security answer".takeIf { submitted && answer.isBlank() },
                     keyboardType = KeyboardType.Password, onDone = submit)
-                TextButton(onClick = model::clearFlow, enabled = !model.loading) { Text("Edit ID or email") }
             }
             is RecoveryStage.Replace -> {
                 Text("Choose a new password for your account.")
@@ -136,13 +144,21 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
             )
         }
 
+        if (model.identityMismatch) {
+            Text(
+                "The User ID, email, security question, or answer does not match our records.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
         if (stage != RecoveryStage.Complete) {
             Button(onClick = submit, enabled = !model.loading, modifier = Modifier.fillMaxWidth()) {
                 if (model.loading) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text("Working…", Modifier.padding(start = 8.dp))
                 } else {
-                    Text(if (stage == RecoveryStage.Identify) "Continue" else "Submit")
+                    Text("Submit")
                 }
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -13,7 +13,6 @@ import com.phms.app.security.PasswordHasher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -25,6 +24,7 @@ class RecoveryPersistenceTest {
         val name = "recovery-persistence-test.db"
         context.deleteDatabase(name)
         fun open() = Room.databaseBuilder(context, PhmsDatabase::class.java, name).build()
+        val birthCityQuestion = "What is your birth city?"
         var now = 10_000L
         try {
             val database = open()
@@ -32,12 +32,12 @@ class RecoveryPersistenceTest {
                 val registered = UserRepository(database.userDao()).register(
                     RegistrationInput(
                         "Avery", "Morgan", "Avery001", "avery@example.test", "US", "+1",
-                        "555-0100", "OldHealth1!", "What is your birth city?", "Cedar"
+                        "555-0100", "OldHealth1!", birthCityQuestion, "Cedar"
                     )
                 ) as RegistrationResult.Success
                 database.userDao().incrementLoginFailures(registered.accountId)
                 val recovery = RecoveryService(RoomRecoveryStore(database)) { now }
-                repeat(3) { assertNull(recovery.verify("Avery001", "avery@example.test", "wrong")) }
+                repeat(3) { assertEquals(RecoveryService.Verification.Mismatch, recovery.verify("Avery001", "avery@example.test", birthCityQuestion, "wrong")) }
                 registered.accountId
             } finally {
                 database.close()
@@ -48,12 +48,13 @@ class RecoveryPersistenceTest {
                 val users = reopened.userDao()
                 val recovery = RecoveryService(RoomRecoveryStore(reopened)) { now }
                 val locked = checkNotNull(users.findById(id))
+                assertEquals(birthCityQuestion, locked.securityQuestion)
                 assertEquals(3, locked.failedResetCount)
                 assertEquals(now + 900_000L, locked.resetLockedUntil)
                 now = locked.resetLockedUntil - 1
-                assertNull(recovery.verify("Avery001", "avery@example.test", "cedar"))
+                assertEquals(RecoveryService.Verification.Locked, recovery.verify("Avery001", "avery@example.test", birthCityQuestion, "cedar"))
                 now += 1
-                val verified = checkNotNull(recovery.verify("Avery001", "avery@example.test", "cedar"))
+                val verified = recovery.verify("Avery001", "avery@example.test", birthCityQuestion, "cedar") as RecoveryService.Verification.Verified
                 reopened.openHelper.writableDatabase.execSQL("""
                     CREATE TRIGGER reject_password_update BEFORE UPDATE OF passwordHash ON users
                     BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END

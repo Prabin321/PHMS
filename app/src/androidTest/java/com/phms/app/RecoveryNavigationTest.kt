@@ -11,6 +11,24 @@ class RecoveryNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun combinedIdentityFormShowsEveryMissingFieldBeforeVerification() {
+        compose.onNodeWithText("Login").performClick()
+        compose.onNodeWithText("Forgot password?").performScrollTo().performClick()
+        listOf("User ID *", "Registered email *", "Security question *", "Security answer *")
+            .forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("Submit").performScrollTo().performClick()
+        listOf(
+            "Please complete all required (*) fields.",
+            "Enter your User ID",
+            "Enter your registered email",
+            "Select your security question",
+            "Enter your security answer"
+        ).forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("New password *").assertDoesNotExist()
+        compose.onNodeWithText("Edit ID or email").assertDoesNotExist()
+    }
+
+    @Test
     fun cancelAndExitReturnFromRecoveryToLogin() {
         compose.onNodeWithText("Login").performClick()
         for (action in listOf("Cancel", "Exit screen")) {

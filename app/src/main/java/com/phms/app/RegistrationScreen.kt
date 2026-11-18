@@ -16,11 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,16 +43,8 @@ import com.phms.app.data.RegistrationInput
 import com.phms.app.ui.theme.PHMSTheme
 import java.util.Locale
 
-internal val securityQuestions = listOf(
-    "What is your birth city?",
-    "What is your mother's maiden name?",
-    "What is your favorite pet?",
-    "What was your childhood nickname?"
-)
-
 private enum class RegistrationInputField { FirstName, LastName, Email, Phone, UserId, Password, Confirmation, Question, Answer }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RegistrationScreen(
     saving: Boolean = false,
@@ -81,7 +68,6 @@ internal fun RegistrationScreen(
     var confirmPassword by remember { mutableStateOf("") }
     var securityQuestion by rememberSaveable { mutableStateOf("") }
     var securityAnswer by remember { mutableStateOf("") }
-    var questionMenuExpanded by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
 
     val firstNameError = requiredError(firstName, "First name is required")
@@ -264,49 +250,16 @@ internal fun RegistrationScreen(
             error = confirmationError.takeIf { submitted },
             keyboardType = KeyboardType.Password
         )
-        val visibleQuestionError = questionError.takeIf { submitted }
-        ExposedDropdownMenuBox(
-            expanded = questionMenuExpanded,
-            onExpandedChange = { expanded ->
-                if (!saving) questionMenuExpanded = expanded
+        SecurityQuestionSelector(
+            selected = securityQuestion,
+            onSelect = {
+                securityQuestion = it
+                edit()
             },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedTextField(
-                value = securityQuestion,
-                onValueChange = {},
-                modifier = targets.getValue(RegistrationInputField.Question).modifier()
-                    .requiredField()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !saving)
-                    .fillMaxWidth(),
-                label = { Text("Security question *") },
-                readOnly = true,
-                enabled = !saving,
-                isError = visibleQuestionError != null,
-                supportingText = if (visibleQuestionError != null) {
-                    { Text(visibleQuestionError) }
-                } else {
-                    null
-                },
-                shape = MaterialTheme.shapes.medium,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(questionMenuExpanded) }
-            )
-            ExposedDropdownMenu(
-                expanded = questionMenuExpanded,
-                onDismissRequest = { questionMenuExpanded = false }
-            ) {
-                securityQuestions.forEach { question ->
-                    DropdownMenuItem(
-                        text = { Text(question) },
-                        onClick = {
-                            securityQuestion = question
-                            questionMenuExpanded = false
-                            edit()
-                        }
-                    )
-                }
-            }
-        }
+            target = targets.getValue(RegistrationInputField.Question),
+            enabled = !saving,
+            error = questionError.takeIf { submitted }
+        )
         RegistrationField(
             label = "Security Answer",
             target = targets.getValue(RegistrationInputField.Answer),

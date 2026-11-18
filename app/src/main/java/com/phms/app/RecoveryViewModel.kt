@@ -15,8 +15,7 @@ import kotlinx.coroutines.launch
 
 internal sealed interface RecoveryStage {
     data object Identify : RecoveryStage
-    class Answer(val userId: String, val email: String, val question: String) : RecoveryStage
-    class Replace(val identity: RecoveryService.VerifiedIdentity) : RecoveryStage
+    class Replace(val identity: RecoveryService.Verification.Verified) : RecoveryStage
     data object Complete : RecoveryStage
 }
 
@@ -30,19 +29,21 @@ internal class RecoveryViewModel(application: Application) : AndroidViewModel(ap
     var failed by mutableStateOf(false)
         private set
 
-    fun identify(userId: String, email: String) {
-        if (stage != RecoveryStage.Identify || userId.isBlank() || email.isBlank()) return
-        perform {
-            stage = RecoveryStage.Answer(userId, email, service.question(userId, email))
-        }
-    }
+    var identityMismatch by mutableStateOf(false)
+        private set
 
-    fun verify(answer: String) {
-        val challenge = stage as? RecoveryStage.Answer ?: return
-        if (answer.isBlank()) return
+    fun verify(userId: String, email: String, question: String, answer: String) {
+        if (stage != RecoveryStage.Identify) return
         perform {
-            val identity = service.verify(challenge.userId, challenge.email, answer)
-            if (identity == null) failed = true else stage = RecoveryStage.Replace(identity)
+            when (val result = service.verify(userId, email, question, answer)) {
+                is RecoveryService.Verification.Verified -> stage = RecoveryStage.Replace(result)
+                RecoveryService.Verification.Mismatch -> {
+                    failed = true
+                    identityMismatch = true
+                }
+                RecoveryService.Verification.Locked -> failed = true
+                RecoveryService.Verification.Incomplete -> Unit
+            }
         }
     }
 
@@ -55,19 +56,22 @@ internal class RecoveryViewModel(application: Application) : AndroidViewModel(ap
     }
 
     fun clearFailure() {
-        if (!loading) failed = false
+        if (!loading) {
+            failed = false
+            identityMismatch = false
+        }
     }
 
     fun clearFlow() {
         if (loading) return
         stage = RecoveryStage.Identify
-        failed = false
+        clearFailure()
     }
 
     private fun perform(action: suspend () -> Unit) {
         if (loading) return
+        clearFailure()
         loading = true
-        failed = false
         viewModelScope.launch {
             try {
                 action()

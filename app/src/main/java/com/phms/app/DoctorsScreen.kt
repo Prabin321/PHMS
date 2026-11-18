@@ -5,15 +5,23 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,51 +31,169 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.phms.app.data.DoctorEntity
 import com.phms.app.data.DoctorRepository
 import com.phms.app.data.DoctorValidation
 import com.phms.app.data.phoneForDisplay
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private enum class DoctorsTab(val label: String) {
+    Add("Add Doctor"),
+    Saved("Saved Doctors")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DoctorsScreen(repository: DoctorRepository, onExit: () -> Unit) {
-    var adding by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(DoctorsTab.Saved) }
     var saving by remember { mutableStateOf(false) }
+    var showSuccess by rememberSaveable { mutableStateOf(false) }
+    val draftState = rememberSaveableStateHolder()
+    val focus = LocalFocusManager.current
     val doctorsFlow = remember(repository) { repository.observeDoctors() }
     val doctors by doctorsFlow.collectAsState(initial = null)
+
+    fun selectTab(tab: DoctorsTab) {
+        if (saving || selectedTab == tab) return
+        focus.clearFocus()
+        selectedTab = tab
+        if (tab == DoctorsTab.Add) showSuccess = false
+    }
+
+    fun finishForm(saved: Boolean) {
+        focus.clearFocus()
+        draftState.removeState(DoctorsTab.Add.name)
+        showSuccess = saved
+        selectedTab = DoctorsTab.Saved
+    }
+
     val back = {
         if (!saving) {
-            if (adding) adding = false else onExit()
+            if (selectedTab == DoctorsTab.Add) finishForm(saved = false) else onExit()
         }
     }
     BackHandler(onBack = back)
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text("Data Maintenance", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        if (adding) {
-            AddDoctorForm(repository, saving, onSaving = { saving = it }, onExit = back, onSaved = { adding = false })
-        } else {
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "Data Maintenance",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
             Text("Doctors", style = MaterialTheme.typography.headlineMedium)
-            Button(onClick = { adding = true }) { Text("Add doctor") }
-            doctors?.let { records ->
-                if (records.isEmpty()) Text("No doctors saved yet.")
-                records.forEach { doctor ->
-                    HorizontalDivider()
-                    Text(doctor.name, style = MaterialTheme.typography.titleMedium)
-                    doctor.phoneForDisplay()?.let { Text(it) }
-                    doctor.email?.let { Text(it) }
+        }
+        PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+            DoctorsTab.entries.forEach { tab ->
+                Tab(
+                    selected = selectedTab == tab,
+                    onClick = { selectTab(tab) },
+                    enabled = !saving,
+                    text = { Text(tab.label, textAlign = TextAlign.Center) }
+                )
+            }
+        }
+        when (selectedTab) {
+            DoctorsTab.Add -> draftState.SaveableStateProvider(DoctorsTab.Add.name) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    AddDoctorForm(
+                        repository = repository,
+                        saving = saving,
+                        onSaving = { saving = it },
+                        onExit = back,
+                        onSaved = { finishForm(saved = true) }
+                    )
                 }
             }
+            DoctorsTab.Saved -> SavedDoctors(
+                doctors = doctors,
+                showSuccess = showSuccess,
+                modifier = Modifier.weight(1f),
+                onAdd = { selectTab(DoctorsTab.Add) },
+                onExit = onExit
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedDoctors(
+    doctors: List<DoctorEntity>?,
+    showSuccess: Boolean,
+    modifier: Modifier,
+    onAdd: () -> Unit,
+    onExit: () -> Unit
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (showSuccess) {
+            item {
+                Text(
+                    "Doctor added successfully",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        when {
+            doctors == null -> item { CircularProgressIndicator() }
+            doctors.isEmpty() -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("No doctors saved yet")
+                    Button(onClick = onAdd) { Text("Add Doctor") }
+                }
+            }
+            else -> items(doctors, key = { it.id }) { doctor ->
+                DoctorCard(doctor)
+            }
+        }
+        item {
             TextButton(onClick = onExit) { Text("Back to Dashboard") }
+        }
+    }
+}
+
+@Composable
+private fun DoctorCard(doctor: DoctorEntity) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                doctor.name,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium
+            )
+            doctor.phoneForDisplay()?.takeIf { it.isNotBlank() }?.let {
+                Text("Phone", style = MaterialTheme.typography.labelMedium)
+                Text(it, style = MaterialTheme.typography.bodyLarge)
+            }
+            doctor.email?.takeIf { it.isNotBlank() }?.let {
+                Text("Email", style = MaterialTheme.typography.labelMedium)
+                Text(it, style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
 }
@@ -87,7 +213,7 @@ private fun AddDoctorForm(
     val countries = remember(locale) { loadPhoneCountries(locale) }
     var phoneRegion by rememberSaveable { mutableStateOf(defaultPhoneRegion(countries, locale)) }
     val selectedCountry = countries.first { it.region == phoneRegion }
-    var submitted by remember { mutableStateOf(false) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val nameTarget = remember { FormFieldTarget() }
     val phoneTarget = remember { FormFieldTarget() }
@@ -102,7 +228,6 @@ private fun AddDoctorForm(
     val phoneLabel = if (email.isNotBlank() && emailError == null) "Phone (optional)" else "Phone"
     val emailLabel = if (phone.isNotBlank() && phoneError == null) "Email (optional)" else "Email"
 
-    Text("Add doctor", style = MaterialTheme.typography.headlineMedium)
     RequiredFieldsNote()
     Text("Enter at least one contact method.")
     OutlinedTextField(

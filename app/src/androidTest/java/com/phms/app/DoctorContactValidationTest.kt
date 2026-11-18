@@ -1,5 +1,8 @@
 package com.phms.app
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -33,7 +36,7 @@ class DoctorContactValidationTest {
     fun optionalLabelsFollowValidContactValues() {
         val repository = DoctorRepository(FakeDoctorDao(), 7)
         compose.setContent { PHMSTheme { DoctorsScreen(repository, onExit = {}) } }
-        compose.onNodeWithText("Add doctor").performClick()
+        openAddDoctor()
 
         val phone = compose.onNode(hasSetTextAction() and hasText("Phone"))
         val email = compose.onNode(hasSetTextAction() and hasText("Email"))
@@ -70,7 +73,7 @@ class DoctorContactValidationTest {
         val dao = FakeDoctorDao()
         val repository = DoctorRepository(dao, 7)
         compose.setContent { PHMSTheme { DoctorsScreen(repository, onExit = {}) } }
-        compose.onNodeWithText("Add doctor").performClick()
+        openAddDoctor()
 
         val name = compose.onNode(hasSetTextAction() and hasText("Doctor name *"))
         val email = compose.onNode(hasSetTextAction() and hasText("Email"))
@@ -101,9 +104,15 @@ class DoctorContactValidationTest {
         missingContact.assertDoesNotExist()
         submit.performScrollTo().performClick()
 
-        compose.onNodeWithText("Doctors").assertExists()
+        compose.onNode(hasText("Saved Doctors") and isTab).assertExists()
         compose.onNodeWithText("morgan@example.test").assertExists()
         compose.runOnIdle { assertEquals("morgan@example.test", dao.rows.value.single().email) }
+    }
+
+    private val isTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+
+    private fun openAddDoctor() {
+        compose.onNode(hasText("Add Doctor") and isTab).performClick()
     }
 
     private class FakeDoctorDao : DoctorDao {

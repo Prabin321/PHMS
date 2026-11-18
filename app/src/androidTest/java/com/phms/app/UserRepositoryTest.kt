@@ -82,6 +82,13 @@ class UserRepositoryTest {
         assertNull(realDao.findById(1))
     }
 
+    @Test
+    fun invalidInputIsDistinguishedFromStorageFailure() = runBlocking {
+        val dao = database.userDao()
+        assertEquals(RegistrationResult.InvalidInput, UserRepository(dao).register(input(id = "Avery01")))
+        assertNull(dao.findById(1))
+    }
+
     private fun openDatabase(): PhmsDatabase =
         Room.databaseBuilder(context, PhmsDatabase::class.java, databaseName).build()
 

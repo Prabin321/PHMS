@@ -1,6 +1,7 @@
 package com.phms.app
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,7 +27,24 @@ internal class RegistrationViewModel(application: Application) : AndroidViewMode
         result = null
         viewModelScope.launch {
             try {
-                result = repository.register(input)
+                val outcome = try {
+                    repository.register(input)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalStateException) {
+                    RegistrationResult.SaveFailed
+                }
+                result = outcome
+                if (BuildConfig.DEBUG) {
+                    val diagnostic = when (outcome) {
+                        is RegistrationResult.Success -> "saved"
+                        RegistrationResult.DuplicateAccount -> "duplicate_id_or_email"
+                        RegistrationResult.InvalidInput -> "repository_validation_rejected"
+                        RegistrationResult.CredentialFailure -> "credential_hash_failed"
+                        RegistrationResult.SaveFailed -> "storage_failed"
+                    }
+                    Log.d("PHMSRegistration", diagnostic)
+                }
             } finally {
                 isSaving = false
             }

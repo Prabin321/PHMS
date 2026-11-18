@@ -8,6 +8,7 @@ class RegistrationValidationTest {
     @Test
     fun userIdAcceptsEightOrMoreAlphanumericCharacters() {
         assertEquals("User ID must contain at least 8 characters", registrationUserIdError("Avery01"))
+        assertNull(registrationUserIdError("Avery001"))
         assertNull(registrationUserIdError("Avery002"))
         assertNull(registrationUserIdError("Avery0002"))
     }

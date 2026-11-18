@@ -308,7 +308,9 @@ Every protected Compose route (including Dashboard and health records) must chec
 - User ID and email each have an independent unique Room index on their own lookup key. Trim surrounding whitespace and lowercase each key with `Locale.ROOT`. Preserve the trimmed capitalization for display. Passwords are hashed exactly as entered.
 - Replace the universal 10-digit rule with a selected country or region and nonblank phone text. Store the region, dialing code, and trimmed phone text separately. This policy does not verify the telephone number.
 - The account-only database starts with the version 1 `users` table. The profile, session-counter, and health fields proposed in §3 describe future schema work. Credential hashes and salts are stored as binary values.
-- `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert triggers registration success and a return to Login.
+- `UserRepository.register(RegistrationInput)` returns `Success(accountId)`, `DuplicateAccount`, `InvalidInput`, `CredentialFailure`, or `SaveFailed`. `UserDao.insert(UserEntity)` inserts the complete account once using abort-on-conflict semantics. Only a completed insert triggers registration success and a return to Login.
+
+**Checkpoint verification.** The earlier Submit action that appeared to do nothing was in Android Studio's `RegistrationScreenPreview`. The preview uses the default no-op `onSubmit` callback. Running the app configuration successfully saved the account and returned to Login with “Registration successful,” as reported by the developer. Visual verification of the new welcome animation and screen transitions is pending.
 
 **Validation (registration):**
 

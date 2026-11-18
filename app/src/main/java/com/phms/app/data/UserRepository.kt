@@ -8,6 +8,7 @@ import com.phms.app.registrationUserIdError
 import com.phms.app.security.PasswordHasher
 import java.security.GeneralSecurityException
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,6 +29,8 @@ internal class RegistrationInput(
 internal sealed interface RegistrationResult {
     data class Success(val accountId: Long) : RegistrationResult
     data object DuplicateAccount : RegistrationResult
+    data object InvalidInput : RegistrationResult
+    data object CredentialFailure : RegistrationResult
     data object SaveFailed : RegistrationResult
 }
 
@@ -43,7 +46,7 @@ internal class UserRepository(private val dao: UserDao) {
             registrationUserIdError(userId) != null || registrationPasswordError(input.password) != null ||
             input.securityQuestion.isBlank() || input.securityAnswer.isBlank()
         ) {
-            return RegistrationResult.SaveFailed
+            return RegistrationResult.InvalidInput
         }
 
         return try {
@@ -72,8 +75,12 @@ internal class UserRepository(private val dao: UserDao) {
             RegistrationResult.DuplicateAccount
         } catch (_: SQLiteException) {
             RegistrationResult.SaveFailed
-        } catch (_: GeneralSecurityException) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IllegalStateException) {
             RegistrationResult.SaveFailed
+        } catch (_: GeneralSecurityException) {
+            RegistrationResult.CredentialFailure
         }
     }
 }

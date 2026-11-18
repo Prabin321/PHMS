@@ -1,12 +1,13 @@
 package com.phms.app
 
+import android.util.Log
+
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,9 +16,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,8 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -51,6 +54,7 @@ private val securityQuestions = listOf(
     "What was your childhood nickname?"
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RegistrationScreen(
     saving: Boolean = false,
@@ -104,7 +108,6 @@ internal fun RegistrationScreen(
 
     Column(
         modifier = Modifier
-            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -165,29 +168,44 @@ internal fun RegistrationScreen(
             error = emailError.takeIf { submitted },
             keyboardType = KeyboardType.Email
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PhoneCountryPicker(
-                selected = phoneCountry,
-                enabled = !saving,
-                countries = phoneCountries,
-                onSelect = { country ->
-                    phoneCountryRegion = country.region
-                    edit()
-                },
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            RegistrationField(
-                label = "Phone Number",
-                enabled = !saving,
-                value = phoneNumber,
-                onValueChange = {
-                    phoneNumber = it
-                    edit()
-                },
-                error = phoneError.takeIf { submitted },
-                keyboardType = KeyboardType.Phone,
-                modifier = Modifier.weight(1f)
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val countryPicker: @Composable (Modifier) -> Unit = { modifier ->
+                PhoneCountryPicker(
+                    selected = phoneCountry,
+                    enabled = !saving,
+                    countries = phoneCountries,
+                    onSelect = { country ->
+                        phoneCountryRegion = country.region
+                        edit()
+                    },
+                    modifier = modifier
+                )
+            }
+            val phoneField: @Composable (Modifier) -> Unit = { modifier ->
+                RegistrationField(
+                    label = "Phone Number",
+                    enabled = !saving,
+                    value = phoneNumber,
+                    onValueChange = {
+                        phoneNumber = it
+                        edit()
+                    },
+                    error = phoneError.takeIf { submitted },
+                    keyboardType = KeyboardType.Phone,
+                    modifier = modifier
+                )
+            }
+            if (maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.4f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    countryPicker(Modifier.weight(0.44f).padding(top = 8.dp))
+                    phoneField(Modifier.weight(0.56f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    countryPicker(Modifier.fillMaxWidth())
+                    phoneField(Modifier.fillMaxWidth())
+                }
+            }
         }
         RegistrationField(
             label = "User ID",
@@ -197,8 +215,7 @@ internal fun RegistrationScreen(
                 userID = it
                 edit()
             },
-            error = userIdError.takeIf { submitted },
-            hint = "At least 8 characters. Letters and numbers only."
+            error = userIdError.takeIf { submitted }
         )
         RegistrationField(
             label = "Password",
@@ -222,11 +239,33 @@ internal fun RegistrationScreen(
             error = confirmationError.takeIf { submitted },
             keyboardType = KeyboardType.Password
         )
-        Box {
-            OutlinedButton(enabled = !saving, onClick = { questionMenuExpanded = true }) {
-                Text(securityQuestion.ifBlank { "Select a security question" })
-            }
-            DropdownMenu(
+        val visibleQuestionError = questionError.takeIf { submitted }
+        ExposedDropdownMenuBox(
+            expanded = questionMenuExpanded,
+            onExpandedChange = { expanded ->
+                if (!saving) questionMenuExpanded = expanded
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = securityQuestion,
+                onValueChange = {},
+                modifier = Modifier
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !saving)
+                    .fillMaxWidth(),
+                label = { Text("Security question") },
+                readOnly = true,
+                enabled = !saving,
+                isError = visibleQuestionError != null,
+                supportingText = if (visibleQuestionError != null) {
+                    { Text(visibleQuestionError) }
+                } else {
+                    null
+                },
+                shape = MaterialTheme.shapes.medium,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(questionMenuExpanded) }
+            )
+            ExposedDropdownMenu(
                 expanded = questionMenuExpanded,
                 onDismissRequest = { questionMenuExpanded = false }
             ) {
@@ -241,9 +280,6 @@ internal fun RegistrationScreen(
                     )
                 }
             }
-        }
-        if (submitted && questionError != null) {
-            Text(questionError, color = MaterialTheme.colorScheme.error)
         }
         RegistrationField(
             label = "Security Answer",
@@ -262,6 +298,9 @@ internal fun RegistrationScreen(
             onClick = {
                 submitted = true
                 validationFailed = hasErrors
+                if (hasErrors && BuildConfig.DEBUG) {
+                    Log.d("PHMSRegistration", "form_validation_rejected")
+                }
                 if (!hasErrors) {
                     focus.clearFocus()
                     onSubmit(
@@ -287,10 +326,9 @@ internal fun RegistrationScreen(
                 color = MaterialTheme.colorScheme.error
             )
         }
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TextButton(onClick = onExit, enabled = !saving) { Text("Cancel") }
             TextButton(onClick = onExit, enabled = !saving) { Text("Exit screen") }
@@ -308,7 +346,6 @@ private fun RegistrationField(
     onValueChange: (String) -> Unit,
     error: String?,
     keyboardType: KeyboardType = KeyboardType.Text,
-    hint: String? = null,
     modifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Next,
     enabled: Boolean = true
@@ -316,7 +353,6 @@ private fun RegistrationField(
     val focus = LocalFocusManager.current
     val isPassword = keyboardType == KeyboardType.Password
     var passwordVisible by remember { mutableStateOf(false) }
-    val supportingMessage = error ?: hint
 
     OutlinedTextField(
         modifier = modifier.fillMaxWidth(),
@@ -329,8 +365,8 @@ private fun RegistrationField(
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         isError = error != null,
-        supportingText = if (supportingMessage != null) {
-            { Text(supportingMessage) }
+        supportingText = if (error != null) {
+            { Text(error) }
         } else {
             null
         },

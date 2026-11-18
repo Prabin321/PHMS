@@ -1,0 +1,78 @@
+package com.phms.app
+
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.phms.app.data.DoctorDao
+import com.phms.app.data.DoctorEntity
+import com.phms.app.data.DoctorRepository
+import com.phms.app.ui.theme.PHMSTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class DoctorContactValidationTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun missingContactsShowGroupErrorAndMalformedEmailShowsOnlyInlineError() {
+        val dao = FakeDoctorDao()
+        val repository = DoctorRepository(dao, 7)
+        compose.setContent { PHMSTheme { DoctorsScreen(repository, onExit = {}) } }
+        compose.onNodeWithText("Add doctor").performClick()
+
+        val name = compose.onNode(hasSetTextAction() and hasText("Doctor name *"))
+        val email = compose.onNode(hasSetTextAction() and hasText("Email"))
+        val submit = compose.onNodeWithText("Submit")
+        val missingContact = compose.onNodeWithText("Enter a phone number or email address")
+        val invalidEmail = compose.onNodeWithText("Enter a valid email address")
+
+        name.performScrollTo().performTextInput("Dr. Morgan")
+        submit.performScrollTo().performClick()
+
+        missingContact.assertExists()
+        assertTrue(missingContact.getUnclippedBoundsInRoot().top >= submit.getUnclippedBoundsInRoot().bottom)
+        invalidEmail.assertDoesNotExist()
+        compose.runOnIdle { assertTrue(dao.rows.value.isEmpty()) }
+
+        email.performScrollTo().performTextInput("morgan.example.test")
+        submit.performScrollTo().performClick()
+
+        missingContact.assertDoesNotExist()
+        invalidEmail.assertExists()
+        assertTrue(invalidEmail.getUnclippedBoundsInRoot().bottom <= submit.getUnclippedBoundsInRoot().top)
+        email.assertTextContains("morgan.example.test")
+        name.assertTextContains("Dr. Morgan")
+        compose.runOnIdle { assertTrue(dao.rows.value.isEmpty()) }
+
+        email.performScrollTo().performTextReplacement("morgan@example.test")
+        invalidEmail.assertDoesNotExist()
+        missingContact.assertDoesNotExist()
+        submit.performScrollTo().performClick()
+
+        compose.onNodeWithText("Doctors").assertExists()
+        compose.onNodeWithText("morgan@example.test").assertExists()
+        compose.runOnIdle { assertEquals("morgan@example.test", dao.rows.value.single().email) }
+    }
+
+    private class FakeDoctorDao : DoctorDao {
+        val rows = MutableStateFlow<List<DoctorEntity>>(emptyList())
+
+        override suspend fun insert(doctor: DoctorEntity) {
+            rows.value += doctor
+        }
+
+        override fun observeForUser(userId: Long) = rows.map { doctors -> doctors.filter { it.userId == userId } }
+    }
+}

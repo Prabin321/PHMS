@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.phms.app.data.DoctorRepository
 import com.phms.app.data.DoctorValidation
+import com.phms.app.data.phoneForDisplay
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -62,7 +63,7 @@ internal fun DoctorsScreen(repository: DoctorRepository, onExit: () -> Unit) {
                 records.forEach { doctor ->
                     HorizontalDivider()
                     Text(doctor.name, style = MaterialTheme.typography.titleMedium)
-                    doctor.phone?.let { Text(it) }
+                    doctor.phoneForDisplay()?.let { Text(it) }
                     doctor.email?.let { Text(it) }
                 }
             }
@@ -90,11 +91,13 @@ private fun AddDoctorForm(
     var failed by remember { mutableStateOf(false) }
     val nameTarget = remember { FormFieldTarget() }
     val phoneTarget = remember { FormFieldTarget() }
+    val emailTarget = remember { FormFieldTarget() }
     val scope = rememberCoroutineScope()
     val nameError = DoctorValidation.nameError(name)
     val contactError = DoctorValidation.contactError(phone, email)
+    val emailError = DoctorValidation.emailError(email)
     val phoneError = remember(phone, phoneRegion) {
-        INVALID_PHONE_MESSAGE.takeIf { phone.isNotBlank() && !isValidPhoneNumber(phone, phoneRegion) }
+        if (phone.isBlank()) null else phoneNumberError(phone, phoneRegion)
     }
 
     Text("Add doctor", style = MaterialTheme.typography.headlineMedium)
@@ -121,15 +124,17 @@ private fun AddDoctorForm(
         target = phoneTarget,
         required = false,
         enabled = !saving,
-        error = (contactError ?: phoneError).takeIf { submitted }
+        error = phoneError.takeIf { submitted }
     )
     OutlinedTextField(
         value = email,
         onValueChange = { email = it },
         label = { Text("Email") },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = emailTarget.modifier().fillMaxWidth(),
         enabled = !saving,
         singleLine = true,
+        isError = submitted && emailError != null,
+        supportingText = emailError?.takeIf { submitted }?.let { message -> { Text(message) } },
         shape = MaterialTheme.shapes.medium,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
     )
@@ -147,7 +152,9 @@ private fun AddDoctorForm(
             submitted = true
             when {
                 nameError != null -> nameTarget.reveal(scope)
-                contactError != null || phoneError != null -> phoneTarget.reveal(scope)
+                contactError != null -> Unit
+                phoneError != null -> phoneTarget.reveal(scope)
+                emailError != null -> emailTarget.reveal(scope)
                 else -> {
                     failed = false
                     onSaving(true)
@@ -165,6 +172,13 @@ private fun AddDoctorForm(
             }
         }
     ) { Text(if (saving) "Saving…" else "Submit") }
+    if (submitted && contactError != null) {
+        Text(
+            contactError,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error
+        )
+    }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton(onClick = onExit, enabled = !saving) { Text("Cancel") }
         TextButton(onClick = onExit, enabled = !saving) { Text("Exit screen") }

@@ -7,7 +7,8 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import com.phms.app.isValidPhoneNumber
+import com.phms.app.validatedPhoneNumber
+import com.phms.app.nationalPhoneNumber
 import com.phms.app.phoneDialingCodeForRegion
 import kotlinx.coroutines.flow.Flow
 
@@ -27,8 +28,15 @@ internal data class DoctorEntity(
     val phone: String?,
     val email: String?,
     val phoneRegion: String? = null,
-    val phoneDialingCode: String? = null
+    val phoneDialingCode: String? = null,
+    val phoneExtension: String? = null
 )
+
+internal fun DoctorEntity.phoneForDisplay(): String? {
+    val number = phone ?: return null
+    val input = phoneExtension?.let { "$number ext. $it" } ?: number
+    return phoneRegion?.let { nationalPhoneNumber(input, it) } ?: input
+}
 
 @Dao
 internal interface DoctorDao {
@@ -40,29 +48,48 @@ internal interface DoctorDao {
 }
 
 internal object DoctorValidation {
+    private val emailLocalPart = Regex("""[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+""")
+    private const val DOMAIN_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    private val emailDomain = Regex("""$DOMAIN_LABEL(?:\.$DOMAIN_LABEL)+""")
+
     fun nameError(name: String): String? = "Enter the doctor's name".takeIf { name.isBlank() }
 
     fun contactError(phone: String, email: String): String? =
         "Enter a phone number or email address".takeIf { phone.isBlank() && email.isBlank() }
+
+    fun emailError(email: String): String? {
+        val value = email.trim()
+        if (value.isEmpty()) return null
+        val local = value.substringBefore('@')
+        val domain = value.substringAfter('@', missingDelimiterValue = "")
+        val valid = emailLocalPart.matches(local) &&
+            !local.startsWith('.') && !local.endsWith('.') && ".." !in local &&
+            emailDomain.matches(domain)
+        return "Enter a valid email address".takeUnless { valid }
+    }
 }
 
 internal class DoctorRepository(private val dao: DoctorDao, private val userId: Long) {
     fun observeDoctors(): Flow<List<DoctorEntity>> = dao.observeForUser(userId)
 
     suspend fun add(name: String, phone: String, email: String, phoneRegion: String) {
-        require(DoctorValidation.nameError(name) == null && DoctorValidation.contactError(phone, email) == null)
-        val number = phone.trim().ifEmpty { null }
-        require(number == null || isValidPhoneNumber(number, phoneRegion))
+        require(
+            DoctorValidation.nameError(name) == null &&
+                DoctorValidation.contactError(phone, email) == null &&
+                DoctorValidation.emailError(email) == null
+        )
+        val number = if (phone.isBlank()) null else requireNotNull(validatedPhoneNumber(phone, phoneRegion))
         val region = phoneRegion.takeIf { number != null }
 
         dao.insert(
             DoctorEntity(
                 userId = userId,
                 name = name.trim(),
-                phone = number,
+                phone = number?.e164,
                 email = email.trim().ifEmpty { null },
                 phoneRegion = region,
-                phoneDialingCode = region?.let(::phoneDialingCodeForRegion)
+                phoneDialingCode = region?.let(::phoneDialingCodeForRegion),
+                phoneExtension = number?.extension
             )
         )
     }

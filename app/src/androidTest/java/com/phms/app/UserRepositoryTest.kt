@@ -39,7 +39,12 @@ class UserRepositoryTest {
 
     @Test
     fun accountSurvivesReopeningWithDisplayValuesAndProtectedCredentials() = runBlocking {
-        val result = UserRepository(database.userDao()).register(input()) as RegistrationResult.Success
+        val repository = UserRepository(database.userDao())
+        val result = repository.register(input()) as RegistrationResult.Success
+        val unitedStates = repository.register(
+            input(id = "UsAvery001", email = "us@example.test", region = "US",
+                dialingCode = "+1", phone = "+1 (254) 625-5368 ext. 42")
+        ) as RegistrationResult.Success
         database.close()
         database = openDatabase()
 
@@ -48,7 +53,11 @@ class UserRepositoryTest {
         assertEquals("Avery@Example.test", account.email)
         assertEquals("NP", account.phoneRegion)
         assertEquals("+977", account.phoneDialingCode)
-        assertEquals("9841234567", account.phoneText)
+        assertEquals("+9779841234567", account.phoneText)
+        val usAccount = checkNotNull(database.userDao().findById(unitedStates.accountId))
+        assertEquals("US", usAccount.phoneRegion)
+        assertEquals("+12546255368", usAccount.phoneText)
+        assertEquals("42", usAccount.phoneExtension)
         val password = CredentialHash(account.passwordHash, account.passwordSalt)
         val answer = CredentialHash(account.securityAnswerHash, account.securityAnswerSalt)
         assertTrue(PasswordHasher.verify(" Health1! ", password))
@@ -92,6 +101,13 @@ class UserRepositoryTest {
     private fun openDatabase(): PhmsDatabase =
         Room.databaseBuilder(context, PhmsDatabase::class.java, databaseName).build()
 
-    private fun input(id: String = " Avery001 ", email: String = " Avery@Example.test ") =
-        RegistrationInput("Avery", "Morgan", id, email, "NP", "+977", " 9841234567 ", " Health1! ", "Birth city?", " Cedar ")
+    private fun input(
+        id: String = " Avery001 ",
+        email: String = " Avery@Example.test ",
+        region: String = "NP",
+        dialingCode: String = "+977",
+        phone: String = " 9841234567 "
+    ) = RegistrationInput(
+        "Avery", "Morgan", id, email, region, dialingCode, phone, " Health1! ", "Birth city?", " Cedar "
+    )
 }

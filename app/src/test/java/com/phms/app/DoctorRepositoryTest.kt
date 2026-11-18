@@ -3,6 +3,8 @@ package com.phms.app
 import com.phms.app.data.DoctorDao
 import com.phms.app.data.DoctorEntity
 import com.phms.app.data.DoctorRepository
+import com.phms.app.data.DoctorValidation
+import com.phms.app.data.phoneForDisplay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -18,13 +20,14 @@ class DoctorRepositoryTest {
     private val second = DoctorRepository(dao, 12)
 
     @Test
-    fun trimsInputsAndKeepsDoctorsScopedToTheOwner() = runBlocking {
+    fun savesCanonicalPhoneAndKeepsDoctorsScopedToTheOwner() = runBlocking {
         first.add("  Dr. Morgan ", " 9841234567 ", " ", "NP")
         second.add("Dr. Avery", "", " avery@example.test ", "GB")
 
         val firstDoctor = first.observeDoctors().first().single()
         assertEquals("Dr. Morgan", firstDoctor.name)
-        assertEquals("9841234567", firstDoctor.phone)
+        assertEquals("+9779841234567", firstDoctor.phone)
+        assertEquals("984-1234567", firstDoctor.phoneForDisplay())
         assertEquals("NP", firstDoctor.phoneRegion)
         assertEquals("+977", firstDoctor.phoneDialingCode)
         assertNull(firstDoctor.email)
@@ -35,6 +38,18 @@ class DoctorRepositoryTest {
         assertNull(secondDoctor.phoneRegion)
         assertNull(secondDoctor.phoneDialingCode)
         assertEquals("avery@example.test", secondDoctor.email)
+    }
+
+    @Test
+    fun formatsRecognizedStoredPhonesAndPreservesLegacyText() = runBlocking {
+        first.add("Dr. Morgan", "+1 (202) 555-0101", "", "US")
+        val saved = first.observeDoctors().first().single()
+        assertEquals("+12025550101", saved.phone)
+        assertEquals("(202) 555-0101", saved.phoneForDisplay())
+
+        val legacy = saved.copy(phone = "+1 202 555-0101", phoneRegion = null)
+        assertEquals("+1 202 555-0101", legacy.phoneForDisplay())
+        assertEquals("+1 202 555-0101", legacy.copy(phoneRegion = "GB").phoneForDisplay())
     }
 
     @Test
@@ -49,11 +64,24 @@ class DoctorRepositoryTest {
 
     @Test
     fun refusesInvalidSuppliedPhoneEvenWhenEmailIsPresent() = runBlocking {
-        val invalidPhone = runCatching {
-            first.add("Dr. Morgan", "+44 20 7946 0018", "morgan@example.test", "US")
+        for (phone in listOf("12", "+44 20 7946 0018")) {
+            val invalidPhone = runCatching {
+                first.add("Dr. Morgan", phone, "morgan@example.test", "US")
+            }
+            assertTrue(invalidPhone.exceptionOrNull() is IllegalArgumentException)
         }
 
-        assertTrue(invalidPhone.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(first.observeDoctors().first().isEmpty())
+    }
+
+    @Test
+    fun refusesInvalidSuppliedEmailEvenWhenPhoneIsValid() = runBlocking {
+        val invalidEmail = runCatching {
+            first.add("Dr. Morgan", "202-555-0101", " morgan.example.test ", "US")
+        }
+
+        assertEquals("Enter a valid email address", DoctorValidation.emailError(" morgan.example.test "))
+        assertTrue(invalidEmail.exceptionOrNull() is IllegalArgumentException)
         assertTrue(first.observeDoctors().first().isEmpty())
     }
 

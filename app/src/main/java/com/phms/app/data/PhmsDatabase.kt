@@ -38,7 +38,8 @@ internal data class UserEntity(
     val securityAnswerSalt: ByteArray,
     @ColumnInfo(defaultValue = "0") val failedLoginCount: Int = 0,
     @ColumnInfo(defaultValue = "0") val failedResetCount: Int = 0,
-    @ColumnInfo(defaultValue = "0") val resetLockedUntil: Long = 0
+    @ColumnInfo(defaultValue = "0") val resetLockedUntil: Long = 0,
+    val phoneExtension: String? = null
 )
 
 @Dao
@@ -112,7 +113,7 @@ internal interface LoginLogDao {
     suspend fun latestForUser(userId: Long): LoginLogEntity?
 }
 
-@Database(entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class], version = 5, exportSchema = true)
+@Database(entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class], version = 6, exportSchema = true)
 internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun loginLogDao(): LoginLogDao
@@ -166,6 +167,13 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN phoneExtension TEXT")
+                db.execSQL("ALTER TABLE doctors ADD COLUMN phoneExtension TEXT")
+            }
+        }
+
         @Volatile private var instance: PhmsDatabase? = null
 
         fun get(context: Context): PhmsDatabase = instance ?: synchronized(this) {
@@ -173,7 +181,9 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 context.applicationContext,
                 PhmsDatabase::class.java,
                 NAME
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+            ).addMigrations(
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+            ).build().also { instance = it }
         }
     }
 }

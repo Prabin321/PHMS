@@ -72,10 +72,9 @@ internal fun RegistrationScreen(
     val firstNameError = requiredError(firstName, "First name is required")
     val lastNameError = requiredError(lastName, "Last name is required")
     val emailError = requiredError(email, "Email is required")
-    val phoneError = when {
-        phoneNumber.isBlank() -> "Phone number is required"
-        !isValidPhoneNumber(phoneNumber, phoneCountry.region) -> INVALID_PHONE_MESSAGE
-        else -> null
+    val phoneError = remember(phoneNumber, phoneCountry.region) {
+        if (phoneNumber.isBlank()) "Phone number is required"
+        else phoneNumberError(phoneNumber, phoneCountry.region)
     }
     val userIdError = registrationUserIdError(userID.trim())
     val passwordError = registrationPasswordError(password)

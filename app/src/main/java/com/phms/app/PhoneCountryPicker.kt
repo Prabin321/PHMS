@@ -73,11 +73,12 @@ internal fun PhoneCountryPicker(
     OutlinedButton(
         onClick = { open = true },
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 56.dp),
+        modifier = modifier.defaultMinSize(minHeight = 56.dp).requiredField(),
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Country or region *", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
             Text("${selected.flag} ${selected.dialingCode}", textAlign = TextAlign.Center)
             Text(
                 selected.name,

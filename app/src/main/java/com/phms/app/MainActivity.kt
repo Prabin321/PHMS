@@ -31,11 +31,12 @@ import androidx.core.view.WindowCompat
 import com.phms.app.data.RegistrationResult
 import com.phms.app.ui.theme.PHMSTheme
 
-private enum class AuthPage { Welcome, Login, Registration }
+private enum class AuthPage { Welcome, Login, Registration, Recovery }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
     private val login by viewModels<LoginViewModel>()
+    private val recovery by viewModels<RecoveryViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var page by rememberSaveable { mutableStateOf(AuthPage.Welcome) }
             var registrationSucceeded by rememberSaveable { mutableStateOf(false) }
+            var passwordResetSucceeded by rememberSaveable { mutableStateOf(false) }
             val result = registration.result
             val activeUserId by login.currentUserId.collectAsState()
 
@@ -51,6 +53,22 @@ class MainActivity : ComponentActivity() {
                     registrationSucceeded = true
                     page = AuthPage.Login
                     registration.clearResult()
+                }
+            }
+
+            LaunchedEffect(recovery.stage) {
+                if (recovery.stage == RecoveryStage.Complete) {
+                    passwordResetSucceeded = true
+                    login.clearFeedback()
+                    page = AuthPage.Login
+                    recovery.clearFlow()
+                }
+            }
+
+            val exitRecovery: () -> Unit = {
+                if (!recovery.loading && recovery.stage != RecoveryStage.Complete) {
+                    recovery.clearFlow()
+                    page = AuthPage.Login
                 }
             }
 
@@ -64,11 +82,13 @@ class MainActivity : ComponentActivity() {
                 if (!login.loading) {
                     login.clearFeedback()
                     registrationSucceeded = false
+                    passwordResetSucceeded = false
                     page = AuthPage.Welcome
                 }
             }
             val logout: () -> Unit = {
                 registrationSucceeded = false
+                passwordResetSucceeded = false
                 page = AuthPage.Login
                 login.logout()
             }
@@ -76,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     activeUserId != null -> logout()
                     page == AuthPage.Registration -> returnToLogin()
+                    page == AuthPage.Recovery -> exitRecovery()
                     else -> returnToWelcome()
                 }
             }
@@ -111,18 +132,30 @@ class MainActivity : ComponentActivity() {
                                     )
                                     AuthPage.Login -> LoginScreen(
                                         registrationSucceeded = registrationSucceeded,
+                                        passwordResetSucceeded = passwordResetSucceeded,
                                         loading = login.loading,
                                         result = login.result,
                                         onSubmit = login::submit,
                                         onEdit = login::clearFeedback,
                                         onRestart = login::restart,
+                                        onForgotPassword = {
+                                            if (!login.loading) {
+                                                login.clearFeedback()
+                                                recovery.clearFlow()
+                                                registrationSucceeded = false
+                                                passwordResetSucceeded = false
+                                                page = AuthPage.Recovery
+                                            }
+                                        },
                                         onBack = returnToWelcome,
                                         onRegister = {
                                             login.clearFeedback()
                                             registrationSucceeded = false
+                                            passwordResetSucceeded = false
                                             page = AuthPage.Registration
                                         }
                                     )
+                                    AuthPage.Recovery -> RecoveryScreen(recovery, onExit = exitRecovery)
                                     AuthPage.Registration -> RegistrationScreen(
                                         saving = registration.isSaving || result is RegistrationResult.Success,
                                         saveFailed = result != null && result !is RegistrationResult.Success,

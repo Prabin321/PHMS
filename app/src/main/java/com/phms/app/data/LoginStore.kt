@@ -17,7 +17,7 @@ internal interface LoginStore {
     suspend fun findAccounts(key: String): List<LoginAccount>
     suspend fun recordFailure(accountId: Long): Int
     suspend fun restartOperation(accountId: Long): Boolean
-    suspend fun recordSuccess(accountId: Long, loggedInAt: Long): Boolean
+    suspend fun recordSuccess(account: LoginAccount, loggedInAt: Long): Boolean
 }
 
 internal class RoomLoginStore(private val database: PhmsDatabase) : LoginStore {
@@ -33,12 +33,12 @@ internal class RoomLoginStore(private val database: PhmsDatabase) : LoginStore {
     override suspend fun restartOperation(accountId: Long): Boolean =
         users.restartLoginOperation(accountId) == 1
 
-    override suspend fun recordSuccess(accountId: Long, loggedInAt: Long): Boolean =
+    override suspend fun recordSuccess(account: LoginAccount, loggedInAt: Long): Boolean =
         database.withTransaction {
-            if (users.resetLoginFailures(accountId) != 1) {
+            if (users.resetLoginFailures(account.id, account.passwordHash, account.passwordSalt) != 1) {
                 false
             } else {
-                database.loginLogDao().insert(LoginLogEntity(userId = accountId, loggedInAt = loggedInAt))
+                database.loginLogDao().insert(LoginLogEntity(userId = account.id, loggedInAt = loggedInAt))
                 true
             }
         }

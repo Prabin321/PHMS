@@ -37,7 +37,7 @@ internal class LoginService(
         val matches = withContext(Dispatchers.Default) { PasswordHasher.verify(password, credential) }
 
         if (account != null && matches) {
-            if (!store.recordSuccess(account.id, nowMillis())) return@withLock LoginResult.Unavailable
+            if (!store.recordSuccess(account, nowMillis())) return@withLock LoginResult.Unavailable
             session.login(account.id)
             return@withLock LoginResult.SignedIn
         }

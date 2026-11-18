@@ -93,10 +93,10 @@ class LoginServiceTest {
             return true
         }
 
-        override suspend fun recordSuccess(accountId: Long, loggedInAt: Long): Boolean {
+        override suspend fun recordSuccess(account: LoginAccount, loggedInAt: Long): Boolean {
             if (!acceptSuccess) return false
             failedAttempts = 0
-            logs += accountId to loggedInAt
+            logs += account.id to loggedInAt
             return true
         }
     }

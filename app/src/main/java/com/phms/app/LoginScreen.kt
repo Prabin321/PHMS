@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,11 +37,13 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun LoginScreen(
     registrationSucceeded: Boolean,
+    passwordResetSucceeded: Boolean,
     loading: Boolean,
     result: LoginResult?,
     onSubmit: (String, String) -> Unit,
     onEdit: () -> Unit,
     onRestart: (String) -> Unit,
+    onForgotPassword: () -> Unit,
     onBack: () -> Unit,
     onRegister: () -> Unit
 ) {
@@ -48,17 +51,24 @@ internal fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
-    var recoveryRequested by rememberSaveable { mutableStateOf(false) }
+    var forgotIdRequested by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val identifierTarget = remember { FormFieldTarget() }
+    val passwordTarget = remember { FormFieldTarget() }
     val identifierMissing = submitted && identifier.isBlank()
     val passwordMissing = submitted && password.isEmpty()
     val operationEnded = result == LoginResult.RecoveryRequired
     val submit: () -> Unit = {
         if (!loading && !operationEnded) {
             submitted = true
-            if (identifier.isNotBlank() && password.isNotEmpty()) {
-                focus.clearFocus()
-                onSubmit(identifier, password)
+            when {
+                identifier.isBlank() -> identifierTarget.reveal(scope)
+                password.isEmpty() -> passwordTarget.reveal(scope)
+                else -> {
+                    focus.clearFocus()
+                    onSubmit(identifier, password)
+                }
             }
         }
     }
@@ -69,9 +79,18 @@ internal fun LoginScreen(
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("Login", style = MaterialTheme.typography.headlineMedium)
+        RequiredFieldsNote()
+        if (identifierMissing || passwordMissing) RequiredFieldsError()
         if (registrationSucceeded) {
             Text(
                 "Registration successful",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        if (passwordResetSucceeded) {
+            Text(
+                "Password reset successful",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.primary
             )
@@ -82,8 +101,8 @@ internal fun LoginScreen(
                 identifier = it
                 onEdit()
             },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("User ID or email") },
+            modifier = identifierTarget.modifier().fillMaxWidth().requiredField(),
+            label = { Text("User ID or email *") },
             singleLine = true,
             enabled = !loading,
             isError = identifierMissing,
@@ -97,8 +116,8 @@ internal fun LoginScreen(
                 password = it
                 onEdit()
             },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Password") },
+            modifier = passwordTarget.modifier().fillMaxWidth().requiredField(),
+            label = { Text("Password *") },
             singleLine = true,
             enabled = !loading && !operationEnded,
             isError = passwordMissing,
@@ -113,6 +132,7 @@ internal fun LoginScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() })
         )
+        TextButton(onClick = onForgotPassword, enabled = !loading) { Text("Forgot password?") }
         val error = when (result) {
             is LoginResult.Rejected, LoginResult.Unavailable -> "Operation failed, please try again"
             LoginResult.RecoveryRequired -> "Operation failed. Please use Forgot Password."
@@ -149,11 +169,11 @@ internal fun LoginScreen(
                 Text("Submit")
             }
         }
-        TextButton(onClick = { recoveryRequested = true }, enabled = !loading) {
-            Text("Forgot ID or Password")
+        TextButton(onClick = { forgotIdRequested = true }, enabled = !loading) {
+            Text("Forgot ID")
         }
-        if (recoveryRequested) {
-            Text("Account recovery is not available yet.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (forgotIdRequested) {
+            Text("User ID recovery is not available yet.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         TextButton(onClick = onRegister, enabled = !loading) { Text("Create Account") }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

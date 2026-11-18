@@ -36,7 +36,9 @@ internal data class UserEntity(
     val securityQuestion: String,
     val securityAnswerHash: ByteArray,
     val securityAnswerSalt: ByteArray,
-    @ColumnInfo(defaultValue = "0") val failedLoginCount: Int = 0
+    @ColumnInfo(defaultValue = "0") val failedLoginCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val failedResetCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val resetLockedUntil: Long = 0
 )
 
 @Dao
@@ -53,11 +55,33 @@ internal interface UserDao {
     """)
     suspend fun findLoginAccounts(key: String): List<LoginAccount>
 
+    @Query("SELECT * FROM users WHERE loginIdKey = :key")
+    suspend fun findRecoveryAccount(key: String): UserEntity?
+
+    @Query("""
+        UPDATE users SET failedResetCount = :count, resetLockedUntil = :lockedUntil
+        WHERE id = :id
+    """)
+    suspend fun updateRecoveryFailures(id: Long, count: Int, lockedUntil: Long)
+
+    @Query("""
+        UPDATE users SET passwordHash = :hash, passwordSalt = :salt, failedLoginCount = 0,
+            failedResetCount = 0, resetLockedUntil = 0
+        WHERE id = :id AND passwordHash = :previousHash AND passwordSalt = :previousSalt
+            AND resetLockedUntil <= :now
+    """)
+    suspend fun replaceRecoveredPassword(
+        id: Long, previousHash: ByteArray, previousSalt: ByteArray, hash: ByteArray, salt: ByteArray, now: Long
+    ): Int
+
     @Query("UPDATE users SET failedLoginCount = MIN(failedLoginCount + 1, 3) WHERE id = :id")
     suspend fun incrementLoginFailures(id: Long)
 
-    @Query("UPDATE users SET failedLoginCount = 0 WHERE id = :id AND failedLoginCount < 3")
-    suspend fun resetLoginFailures(id: Long): Int
+    @Query("""
+        UPDATE users SET failedLoginCount = 0
+        WHERE id = :id AND failedLoginCount < 3 AND passwordHash = :hash AND passwordSalt = :salt
+    """)
+    suspend fun resetLoginFailures(id: Long, hash: ByteArray, salt: ByteArray): Int
 
     @Query("UPDATE users SET failedLoginCount = 0 WHERE id = :id AND failedLoginCount >= 3")
     suspend fun restartLoginOperation(id: Long): Int
@@ -88,7 +112,7 @@ internal interface LoginLogDao {
     suspend fun latestForUser(userId: Long): LoginLogEntity?
 }
 
-@Database(entities = [UserEntity::class, LoginLogEntity::class], version = 2, exportSchema = true)
+@Database(entities = [UserEntity::class, LoginLogEntity::class], version = 3, exportSchema = true)
 internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun loginLogDao(): LoginLogDao
@@ -110,6 +134,13 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN failedResetCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE users ADD COLUMN resetLockedUntil INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var instance: PhmsDatabase? = null
 
         fun get(context: Context): PhmsDatabase = instance ?: synchronized(this) {
@@ -117,7 +148,7 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 context.applicationContext,
                 PhmsDatabase::class.java,
                 NAME
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

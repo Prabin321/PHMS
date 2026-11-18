@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -47,12 +48,14 @@ import com.phms.app.data.RegistrationInput
 import com.phms.app.ui.theme.PHMSTheme
 import java.util.Locale
 
-private val securityQuestions = listOf(
+internal val securityQuestions = listOf(
     "What is your birth city?",
     "What is your mother's maiden name?",
     "What is your favorite pet?",
     "What was your childhood nickname?"
 )
+
+private enum class RegistrationInputField { FirstName, LastName, Email, Phone, UserId, Password, Confirmation, Question, Answer }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,10 +98,23 @@ internal fun RegistrationScreen(
     val questionError = requiredError(securityQuestion, "Please select a security question")
     val answerError = requiredError(securityAnswer, "Security answer is required")
 
-    val hasErrors = listOf(
-        firstNameError, lastNameError, emailError, phoneError, userIdError,
-        passwordError, confirmationError, questionError, answerError
-    ).any { it != null }
+    val scope = rememberCoroutineScope()
+    val targets = remember { RegistrationInputField.entries.associateWith { FormFieldTarget() } }
+    val firstInvalid = listOf(
+        RegistrationInputField.FirstName to firstNameError,
+        RegistrationInputField.LastName to lastNameError,
+        RegistrationInputField.Email to emailError,
+        RegistrationInputField.Phone to phoneError,
+        RegistrationInputField.UserId to userIdError,
+        RegistrationInputField.Password to passwordError,
+        RegistrationInputField.Confirmation to confirmationError,
+        RegistrationInputField.Question to questionError,
+        RegistrationInputField.Answer to answerError
+    ).firstOrNull { it.second != null }?.first
+    val hasMissingFields = listOf(
+        firstName, lastName, email, phoneNumber, userID, password,
+        confirmPassword, securityQuestion, securityAnswer
+    ).any { it.isBlank() }
     var validationFailed by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val edit = {
@@ -118,9 +134,12 @@ internal fun RegistrationScreen(
             "Enter your contact details and choose how to recover your account.",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        RequiredFieldsNote()
+        if (submitted && hasMissingFields) RequiredFieldsError()
         val firstNameField: @Composable (Modifier) -> Unit = { modifier ->
             RegistrationField(
                 label = "First Name",
+                target = targets.getValue(RegistrationInputField.FirstName),
                 enabled = !saving,
                 value = firstName,
                 onValueChange = {
@@ -134,6 +153,7 @@ internal fun RegistrationScreen(
         val lastNameField: @Composable (Modifier) -> Unit = { modifier ->
             RegistrationField(
                 label = "Last Name",
+                target = targets.getValue(RegistrationInputField.LastName),
                 enabled = !saving,
                 value = lastName,
                 onValueChange = {
@@ -159,6 +179,7 @@ internal fun RegistrationScreen(
         }
         RegistrationField(
             label = "Email",
+            target = targets.getValue(RegistrationInputField.Email),
             enabled = !saving,
             value = email,
             onValueChange = {
@@ -184,6 +205,7 @@ internal fun RegistrationScreen(
             val phoneField: @Composable (Modifier) -> Unit = { modifier ->
                 RegistrationField(
                     label = "Phone Number",
+                    target = targets.getValue(RegistrationInputField.Phone),
                     enabled = !saving,
                     value = phoneNumber,
                     onValueChange = {
@@ -209,6 +231,7 @@ internal fun RegistrationScreen(
         }
         RegistrationField(
             label = "User ID",
+            target = targets.getValue(RegistrationInputField.UserId),
             enabled = !saving,
             value = userID,
             onValueChange = {
@@ -219,6 +242,7 @@ internal fun RegistrationScreen(
         )
         RegistrationField(
             label = "Password",
+            target = targets.getValue(RegistrationInputField.Password),
             enabled = !saving,
             value = password,
             onValueChange = {
@@ -230,6 +254,7 @@ internal fun RegistrationScreen(
         )
         RegistrationField(
             label = "Confirm Password",
+            target = targets.getValue(RegistrationInputField.Confirmation),
             enabled = !saving,
             value = confirmPassword,
             onValueChange = {
@@ -250,10 +275,11 @@ internal fun RegistrationScreen(
             OutlinedTextField(
                 value = securityQuestion,
                 onValueChange = {},
-                modifier = Modifier
+                modifier = targets.getValue(RegistrationInputField.Question).modifier()
+                    .requiredField()
                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !saving)
                     .fillMaxWidth(),
-                label = { Text("Security question") },
+                label = { Text("Security question *") },
                 readOnly = true,
                 enabled = !saving,
                 isError = visibleQuestionError != null,
@@ -283,6 +309,7 @@ internal fun RegistrationScreen(
         }
         RegistrationField(
             label = "Security Answer",
+            target = targets.getValue(RegistrationInputField.Answer),
             enabled = !saving,
             value = securityAnswer,
             onValueChange = {
@@ -297,11 +324,13 @@ internal fun RegistrationScreen(
             enabled = !saving,
             onClick = {
                 submitted = true
-                validationFailed = hasErrors
-                if (hasErrors && BuildConfig.DEBUG) {
+                validationFailed = firstInvalid != null
+                if (firstInvalid != null && BuildConfig.DEBUG) {
                     Log.d("PHMSRegistration", "form_validation_rejected")
                 }
-                if (!hasErrors) {
+                if (firstInvalid != null) {
+                    targets.getValue(firstInvalid).reveal(scope)
+                } else {
                     focus.clearFocus()
                     onSubmit(
                         RegistrationInput(
@@ -342,6 +371,7 @@ private fun requiredError(value: String, message: String): String? =
 @Composable
 private fun RegistrationField(
     label: String,
+    target: FormFieldTarget,
     value: String,
     onValueChange: (String) -> Unit,
     error: String?,
@@ -355,11 +385,11 @@ private fun RegistrationField(
     var passwordVisible by remember { mutableStateOf(false) }
 
     OutlinedTextField(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(target.modifier()).requiredField(),
         value = value,
         enabled = enabled,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        label = { Text("$label *") },
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),

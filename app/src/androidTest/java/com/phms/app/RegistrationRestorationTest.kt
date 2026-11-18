@@ -33,18 +33,18 @@ class RegistrationRestorationTest {
         val initial = countries.firstOrNull { it.region == Locale.getDefault().country }
             ?: countries.first { it.region == "US" }
         val nepal = countries.first { it.region == "NP" }
-        val phone = composeRule.onNode(hasSetTextAction() and hasText("Phone Number"))
+        val phone = composeRule.onNode(hasSetTextAction() and hasText("Phone Number *"))
         phone.performScrollTo().performTextInput("202-555-0101")
         composeRule.onNodeWithText("${initial.flag} ${initial.dialingCode}").performScrollTo().performClick()
         composeRule.onNode(hasSetTextAction() and hasText("Search name or dialing code"))
             .performTextInput("+977")
         composeRule.onNode(hasText(nepal.name) and hasAnyAncestor(isDialog())).performClick()
 
-        val password = composeRule.onNode(hasSetTextAction() and hasText("Password"))
+        val password = composeRule.onNode(hasSetTextAction() and hasText("Password *"))
         password.performScrollTo().performTextInput("Health1!")
-        val confirmation = composeRule.onNode(hasSetTextAction() and hasText("Confirm Password"))
+        val confirmation = composeRule.onNode(hasSetTextAction() and hasText("Confirm Password *"))
         confirmation.performScrollTo().performTextInput("Health1!")
-        val answer = composeRule.onNode(hasSetTextAction() and hasText("Security Answer"))
+        val answer = composeRule.onNode(hasSetTextAction() and hasText("Security Answer *"))
         answer.performScrollTo().performTextInput("Cedar")
 
         restoration.emulateSavedInstanceStateRestore()

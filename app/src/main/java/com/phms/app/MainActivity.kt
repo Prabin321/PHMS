@@ -26,11 +26,14 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import com.phms.app.data.RegistrationResult
+import com.phms.app.data.DoctorRepository
+import com.phms.app.data.PhmsDatabase
 import com.phms.app.ui.theme.PHMSTheme
 import kotlinx.coroutines.delay
 
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
             val result = registration.result
             val activeUserId by login.currentUserId.collectAsState()
 
+            var showingDoctors by remember(activeUserId) { mutableStateOf(false) }
             val deadline by login.expiresAt.collectAsState()
 
             LaunchedEffect(foreground, deadline) {
@@ -175,7 +179,19 @@ class MainActivity : ComponentActivity() {
                         if (activeUserId != null) {
                             if (foreground) {
                                 key(activeUserId) {
-                                    AuthenticatedScreen(onLogout = logout, onInteraction = login::recordActivity)
+                                    val userId = checkNotNull(activeUserId)
+                                    if (showingDoctors) {
+                                        val doctors = remember(userId) {
+                                            DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId)
+                                        }
+                                        DoctorsScreen(doctors, onExit = { showingDoctors = false })
+                                    } else {
+                                        AuthenticatedScreen(
+                                            onLogout = logout,
+                                            onInteraction = login::recordActivity,
+                                            onDoctors = { showingDoctors = true }
+                                        )
+                                    }
                                 }
                             }
                         } else {

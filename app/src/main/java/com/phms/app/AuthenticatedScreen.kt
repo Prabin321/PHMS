@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun AuthenticatedScreen(onLogout: () -> Unit, onInteraction: () -> Unit) {
+internal fun AuthenticatedScreen(onLogout: () -> Unit, onInteraction: () -> Unit, onDoctors: () -> Unit) {
     var confirmLogout by remember { mutableStateOf(false) }
     val requestLogout: () -> Unit = {
         onInteraction()
@@ -48,6 +48,12 @@ internal fun AuthenticatedScreen(onLogout: () -> Unit, onInteraction: () -> Unit
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("Dashboard", style = MaterialTheme.typography.headlineMedium)
         Text("You’re signed in.")
+        Button(
+            onClick = {
+                onInteraction()
+                onDoctors()
+            }
+        ) { Text("Doctors") }
         Button(onClick = requestLogout) { Text("Logout") }
     }
 }

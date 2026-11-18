@@ -161,7 +161,9 @@ Doctor name, visit dates, and annual checkup date from registration are saved as
 `id`, `userId`, `loggedInAt` (long). Insert only.
 
 #### `doctors` (REG-001 personal info, DM-001, DM-003)
-`id`, `userId`, `name` (required), `specialty` (optional), `phone`, `email`. At least one of phone or e-mail required.
+`id`, `userId`, `name` (required), `specialty` (optional), `phone`, `email`.
+
+**DM-001 validation decision.** SRA §4.9/001 lists doctor name, phone, and e-mail as collected fields and expects the saved doctor to be available to Communication. The engineering contract requires a nonblank name and at least one nonblank contact method (phone or e-mail). The SRA leaves that minimum unspecified.
 
 #### `appointments` (REG-001 visit dates, SRCH-003)
 `id`, `userId`, `doctorId` (nullable, `SET_NULL` on doctor delete), `dateTime` (long), `type` (`VISIT` | `ANNUAL_CHECKUP`), `notes`.
@@ -523,4 +525,4 @@ Use these exact strings (from the SRA) in `strings.xml`:
 7. **Tests:** Room in-memory DAO tests, multi-user read/update/delete isolation, new-user registration persistence, password hash verification, cold-start-login requirement, manual logout, inactivity expiry and worker independence.
 8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
 
-**Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with logout confirmation and ten-minute inactivity expiry. Password recovery implements REG-003 and the approved recovery-only lock. Forgot ID and health modules remain planned. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.
+**Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with logout confirmation and ten-minute inactivity expiry. Password recovery implements REG-003 and the approved recovery-only lock. Data Maintenance now supports adding and listing doctors for the signed-in account (DM-001). Version 4 adds the user-scoped doctors table. Communication integration, Forgot ID, and the remaining health modules remain planned. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.

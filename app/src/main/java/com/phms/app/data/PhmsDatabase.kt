@@ -112,10 +112,11 @@ internal interface LoginLogDao {
     suspend fun latestForUser(userId: Long): LoginLogEntity?
 }
 
-@Database(entities = [UserEntity::class, LoginLogEntity::class], version = 3, exportSchema = true)
+@Database(entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class], version = 4, exportSchema = true)
 internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun loginLogDao(): LoginLogDao
+    abstract fun doctorDao(): DoctorDao
 
     companion object {
         const val NAME = "phms.db"
@@ -141,6 +142,23 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS doctors (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        specialty TEXT,
+                        phone TEXT,
+                        email TEXT,
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_doctors_userId ON doctors(userId)")
+            }
+        }
+
         @Volatile private var instance: PhmsDatabase? = null
 
         fun get(context: Context): PhmsDatabase = instance ?: synchronized(this) {
@@ -148,7 +166,7 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 context.applicationContext,
                 PhmsDatabase::class.java,
                 NAME
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }

@@ -49,6 +49,13 @@ internal interface MedicineTypeDao {
     """)
     suspend fun hasAvailableName(userId: Long, normalizedName: String): Boolean
 
+    @Query("SELECT * FROM medicine_types WHERE id = :id AND userId = :userId")
+    suspend fun findOwned(id: Long, userId: Long): MedicineTypeEntity?
+
+    @Query("""UPDATE medicine_types SET name = :name, normalizedName = :normalizedName
+        WHERE id = :id AND userId = :userId""")
+    suspend fun updateOwned(id: Long, userId: Long, name: String, normalizedName: String): Int
+
     @Insert
     suspend fun insert(type: MedicineTypeEntity)
 }
@@ -57,13 +64,39 @@ internal enum class MedicineTypeSaveResult {
     Added,
     MissingName,
     Duplicate,
-    Unavailable
+    Unavailable,
+    NotOwned
 }
 
 internal class MedicineTypeRepository(private val database: PhmsDatabase, private val userId: Long) {
     private val dao = database.medicineTypeDao()
 
     fun observeAvailable(): Flow<List<MedicineTypeOption>> = dao.observeAvailable(userId)
+
+    suspend fun findOwned(id: Long): MedicineTypeEntity? = dao.findOwned(id, userId)
+
+    suspend fun edit(id: Long, rawName: String): MedicineTypeSaveResult {
+        val name = rawName.trim()
+        if (name.isEmpty()) return MedicineTypeSaveResult.MissingName
+        val normalized = name.lowercase(Locale.ROOT)
+        return try {
+            database.withTransaction {
+                val original = dao.findOwned(id, userId)
+                if (original == null) {
+                    MedicineTypeSaveResult.NotOwned
+                } else if (original.normalizedName != normalized &&
+                    dao.hasAvailableName(userId, normalized)
+                ) {
+                    MedicineTypeSaveResult.Duplicate
+                } else {
+                    if (dao.updateOwned(id, userId, name, normalized) == 1)
+                        MedicineTypeSaveResult.Added else MedicineTypeSaveResult.NotOwned
+                }
+            }
+        } catch (_: SQLiteException) {
+            MedicineTypeSaveResult.Unavailable
+        }
+    }
 
     suspend fun add(rawName: String): MedicineTypeSaveResult {
         val name = rawName.trim()

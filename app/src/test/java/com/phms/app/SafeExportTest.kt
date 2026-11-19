@@ -17,6 +17,16 @@ class SafeExportTest {
     }
 
     @Test
+    fun csvNeutralizesSpreadsheetFormulaPrefixes() {
+        val csv = SafeExport.csv(listOf(
+            ExportRow("doctor", "7", "name", "=HYPERLINK(\"https://example.test\")"),
+            ExportRow("doctor", "8", "name", "+cmd")
+        ))
+        assertTrue(csv.contains("\"'=HYPERLINK"))
+        assertTrue(csv.contains("\"'+cmd\""))
+    }
+
+    @Test
     fun emptyExportStillIncludesSchema() {
         assertEquals("record_type,record_id,field,value\r\n", SafeExport.csv(emptyList()))
     }

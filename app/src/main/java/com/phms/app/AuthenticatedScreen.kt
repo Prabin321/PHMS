@@ -114,6 +114,7 @@ internal fun AuthenticatedScreen(
                     DrawerSection("Records")
                     PendingItem("Notes")
                     PendingItem("Search")
+                    PendingItem("Appointments")
                     NavigationDrawerItem(
                         label = { Text("Doctors") }, selected = false,
                         onClick = { go(onDoctors) }, modifier = Modifier.padding(horizontal = 12.dp)
@@ -121,6 +122,7 @@ internal fun AuthenticatedScreen(
                     DrawerSection("Care and alerts")
                     PendingItem("Monitoring")
                     PendingItem("Communication")
+                    PendingItem("Emergency Contacts")
                     DrawerSection("Data Maintenance")
                     NavigationDrawerItem(
                         label = { Text("Add Medicine Type") }, selected = false,
@@ -134,6 +136,8 @@ internal fun AuthenticatedScreen(
                         label = { Text("Export Data") }, selected = false,
                         onClick = { go(onExportData) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
+                    PendingItem("Cloud Backup")
+                    PendingItem("Restore Data")
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     NavigationDrawerItem(
                         label = { Text("Settings") }, selected = false,

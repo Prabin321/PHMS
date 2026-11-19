@@ -33,11 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import com.phms.app.data.RegistrationResult
 import com.phms.app.data.DoctorRepository
+import com.phms.app.data.MedicineTypeRepository
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.ui.theme.PHMSTheme
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
+private enum class DashboardPage { Overview, Doctors, AddMedicineType }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
             val displayedPage = if (registrationJustSaved) AuthPage.Login else page
             val activeUserId by login.currentUserId.collectAsState()
 
-            var showingDoctors by remember(activeUserId) { mutableStateOf(false) }
+            var dashboardPage by remember(activeUserId) { mutableStateOf(DashboardPage.Overview) }
             val deadline by login.expiresAt.collectAsState()
 
             LaunchedEffect(foreground, deadline) {
@@ -197,16 +199,27 @@ class MainActivity : ComponentActivity() {
                             if (foreground) {
                                 key(activeUserId) {
                                     val userId = checkNotNull(activeUserId)
-                                    if (showingDoctors) {
-                                        val doctors = remember(userId) {
-                                            DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId)
+                                    when (dashboardPage) {
+                                        DashboardPage.Doctors -> {
+                                            val doctors = remember(userId) {
+                                                DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId)
+                                            }
+                                            DoctorsScreen(doctors, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
-                                        DoctorsScreen(doctors, onExit = { showingDoctors = false })
-                                    } else {
-                                        AuthenticatedScreen(
+                                        DashboardPage.AddMedicineType -> {
+                                            val medicineTypes = remember(userId) {
+                                                MedicineTypeRepository(PhmsDatabase.get(applicationContext), userId)
+                                            }
+                                            AddMedicineTypeScreen(
+                                                medicineTypes,
+                                                onExit = { dashboardPage = DashboardPage.Overview }
+                                            )
+                                        }
+                                        DashboardPage.Overview -> AuthenticatedScreen(
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
-                                            onDoctors = { showingDoctors = true }
+                                            onDoctors = { dashboardPage = DashboardPage.Doctors },
+                                            onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType }
                                         )
                                     }
                                 }

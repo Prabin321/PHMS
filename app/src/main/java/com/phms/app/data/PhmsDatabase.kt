@@ -15,6 +15,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.Locale
 
 @Entity(
     tableName = "users",
@@ -113,11 +114,16 @@ internal interface LoginLogDao {
     suspend fun latestForUser(userId: Long): LoginLogEntity?
 }
 
-@Database(entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class], version = 6, exportSchema = true)
+@Database(
+    entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class, MedicineTypeEntity::class],
+    version = 7,
+    exportSchema = true
+)
 internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun loginLogDao(): LoginLogDao
     abstract fun doctorDao(): DoctorDao
+    abstract fun medicineTypeDao(): MedicineTypeDao
 
     companion object {
         const val NAME = "phms.db"
@@ -174,6 +180,44 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS medicine_types (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER,
+                        name TEXT NOT NULL,
+                        normalizedName TEXT NOT NULL,
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_medicine_types_userId_normalizedName " +
+                        "ON medicine_types(userId, normalizedName)"
+                )
+                seedMedicineTypes(db)
+            }
+        }
+
+        val MEDICINE_TYPE_SEED = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) = seedMedicineTypes(db)
+        }
+
+        private fun seedMedicineTypes(db: SupportSQLiteDatabase) {
+            val names = listOf(
+                "Aspirin", "Clarithromycin", "Ibuprofen", "Lisinopril",
+                "Nitroglycerin", "Sildenafil", "Simvastatin", "Warfarin"
+            )
+            for (name in names) {
+                val normalizedName = name.lowercase(Locale.ROOT)
+                db.execSQL(
+                    "INSERT INTO medicine_types (userId, name, normalizedName) SELECT NULL, ?, ? " +
+                        "WHERE NOT EXISTS (SELECT 1 FROM medicine_types WHERE userId IS NULL AND normalizedName = ?)",
+                    arrayOf(name, normalizedName, normalizedName)
+                )
+            }
+        }
+
         @Volatile private var instance: PhmsDatabase? = null
 
         fun get(context: Context): PhmsDatabase = instance ?: synchronized(this) {
@@ -182,8 +226,8 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 PhmsDatabase::class.java,
                 NAME
             ).addMigrations(
-                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
-            ).build().also { instance = it }
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+            ).addCallback(MEDICINE_TYPE_SEED).build().also { instance = it }
         }
     }
 }

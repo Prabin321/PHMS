@@ -5,12 +5,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -19,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -171,24 +178,67 @@ internal fun AuthenticatedScreen(
                 enter = fadeIn(tween(350)) + slideInVertically(tween(350), initialOffsetY = { it / 8 })
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Welcome to PHMS", style = MaterialTheme.typography.titleLarge)
-                            Text("Manage your records and care contacts from one place.")
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF08796F), Color(0xFF2267A0), Color(0xFF394B8A))
+                                    )
+                                )
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "YOUR HEALTH, ORGANIZED",
+                                color = Color(0xFFBDF9EB),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                "Welcome to PHMS",
+                                color = Color.White,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Your care contacts and personal health records, together in one place.",
+                                color = Color(0xFFF0FBFF),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            OutlinedButton(
+                                onClick = { onInteraction(); onDoctors() }
+                            ) { Text("View my doctors", color = Color.White) }
                         }
                     }
-                    Text("Quick access", style = MaterialTheme.typography.titleMedium)
-                    Button(onClick = { onInteraction(); onDoctors() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Doctors")
+                    Text(
+                        "Quick access",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DashboardActionCard(
+                            title = "Doctors", detail = "Saved care contacts", symbol = "✚",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onDoctors() }
+                        )
+                        DashboardActionCard(
+                            title = "Medicine Types", detail = "Manage your catalog", symbol = "✦",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onAddMedicineType() }
+                        )
                     }
-                    Button(onClick = { onInteraction(); onAddMedicineType() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Add Medicine Type")
-                    }
-                    Button(onClick = { onInteraction(); onEditRecords() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Edit Records")
-                    }
-                    Button(onClick = { onInteraction(); onExportData() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export Data")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DashboardActionCard(
+                            title = "Edit Records", detail = "Update saved details", symbol = "✎",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onEditRecords() }
+                        )
+                        DashboardActionCard(
+                            title = "Export Data", detail = "PDF and CSV files", symbol = "⇩",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onExportData() }
+                        )
                     }
                     Text(
                         "Other health modules will become available after team integration.",
@@ -219,4 +269,34 @@ private fun PendingItem(label: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 12.dp)
     )
+}
+
+@Composable
+private fun DashboardActionCard(
+    title: String,
+    detail: String,
+    symbol: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier.heightIn(min = 150.dp),
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.93f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(symbol, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }

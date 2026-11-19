@@ -92,6 +92,9 @@ class DoctorRepositoryTest {
             doctors.value += doctor
         }
 
+        override suspend fun listForUser(userId: Long): List<DoctorEntity> =
+            doctors.value.filter { it.userId == userId }
+
         override suspend fun findOwned(id: Long, userId: Long): DoctorEntity? =
             doctors.value.firstOrNull { it.id == id && it.userId == userId }
 

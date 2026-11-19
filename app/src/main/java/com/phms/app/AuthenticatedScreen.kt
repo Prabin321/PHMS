@@ -61,6 +61,9 @@ internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
     onDoctors: () -> Unit,
+    onDiet: () -> Unit,
+    onNotes: () -> Unit,
+    onSearch: () -> Unit,
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
     onExportData: () -> Unit,
@@ -149,10 +152,19 @@ internal fun AuthenticatedScreen(
                     DrawerSection("Health tracking")
                     PendingItem("Vital Signs")
                     PendingItem("Medication")
-                    PendingItem("Diet")
+                    NavigationDrawerItem(
+                        label = { Text("Diet") }, selected = false,
+                        onClick = { go(onDiet) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     DrawerSection("Records")
-                    PendingItem("Notes")
-                    PendingItem("Search")
+                    NavigationDrawerItem(
+                        label = { Text("Notes") }, selected = false,
+                        onClick = { go(onNotes) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Search") }, selected = false,
+                        onClick = { go(onSearch) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     PendingItem("Appointments")
                     NavigationDrawerItem(
                         label = { Text("Doctors") }, selected = false,

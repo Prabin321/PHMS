@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.RoomLoginStore
 import com.phms.app.session.SessionManager
+import com.phms.app.session.SessionStamp
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -27,6 +28,9 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
     private val loginService = service(application)
     val currentUserId = session.currentUserId
     val expiresAt = session.expiresAt
+
+    fun sessionStamp(userId: Long): SessionStamp? = session.stampFor(userId)
+    fun isCurrentSession(stamp: SessionStamp?): Boolean = session.isCurrent(stamp)
 
     var loading by mutableStateOf(false)
         private set
@@ -88,6 +92,7 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
     fun deleteAccount(password: String) {
         if (deletingAccount || password.isEmpty()) return
         val expectedUserId = currentUserId.value ?: return
+        val stamp = session.stampFor(expectedUserId) ?: return
         deletingAccount = true
         deleteAccountResult = null
         viewModelScope.launch {
@@ -103,8 +108,7 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
                 } else {
                     val deleted = database.withTransaction {
                         val fresh = database.userDao().findById(expectedUserId)
-                        if (session.currentUserId.value != expectedUserId ||
-                            session.remainingIdleMillis() == 0L ||
+                        if (!session.isCurrent(stamp) ||
                             fresh == null ||
                             !fresh.passwordHash.contentEquals(account!!.passwordHash) ||
                             !fresh.passwordSalt.contentEquals(account!!.passwordSalt)

@@ -293,3 +293,14 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **UML impact and evidence.** Implementation helper under existing §3.10 Backup and Restore activities. No UML revision proposed. The activity is not reachable as completed functionality.
 - **Affected tests.** Added MaintenanceBackupStoreTest for owner-scoped restore, unchanged other accounts, invalid owner and failed active-session guard; test execution pending. Additional tests needed for ID collision, malformed JSON, duplicate rows, tampered ciphertext, cloud outage, wrong key and full-schema relationship integrity.
 - **Proposed SRA wording.** “A versioned, account-bound authenticated backup snapshot includes every integrated user-owned record type. Validate the entire snapshot and restore it within one transaction only after verifying the current session and user identity. Provider success and last-backup timestamp must follow a real verified upload.”
+
+
+### CR-UI-001 · 2026-11-19 · Consistent visual treatment on every destination
+
+- **Baseline.** SRA §4.1 and §4.9 specify workflow actions and messages but do not prescribe page background or shared visual tokens. Increment 1 UML flow/state diagrams are fixed.
+- **Request.** User requested an engaging, attractive UI beyond a plain white background on **every** navigated page, not only the Dashboard.
+- **Implementation.** Updated shared Material 3 light/dark colors; placed a common noninteractive, gradient/ambient canvas behind the app's existing authentication and authenticated screen destinations in MainActivity; enriched Dashboard with a gradient welcome hero and quick-access cards. Existing screens retain their own validation, tabs, navigation, data operations, and layouts. The existing Welcome-specific backdrop remains as previously designed.
+- **Classification and status.** User-requested presentation enhancement. Changes committed to feature/registration-login. UI appearance, contrast, small-display layout, theme switching, accessibility, and Android compilation are **not yet verified**.
+- **UML impact/evidence.** Presentation-only styling underneath existing destinations. No modeled states, transitions, activities, record relationships, or SRA requirements were changed. Original SRA/UML PDFs remain unchanged.
+- **Affected tests.** Regression-test all pages (Welcome, Registration, Login, Recovery, Dashboard, Doctors, Add Medicine Type, Edit Records, Export, Settings, Delete Account), dark/light mode, small screen, large font, scrolling, keyboard insets, accessibility, Dashboard actions, Back and session expiry.
+- **Suggested eventual SRA wording.** “Provide consistent readable visual styling on all screens with accessible controls and coherent light/dark themes; visual decoration must not alter the specified workflows.”

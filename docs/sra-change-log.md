@@ -315,3 +315,14 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **UML impact.** None at the provided activity/class/sequence abstraction level; these are presentational containers only.
 - **Affected tests.** Check every screen in light/dark mode, small screens and landscape, 200% font scaling, scrolling and IME, form-error contrast, card hit targets, buttons and Back/Cancel behavior, along with all previously required tests. No test execution claimed.
 - **Proposed SRA wording.** “Use consistent accessible theme colors, rounded panels with sufficient internal spacing, and clear hierarchy for form and record content without modifying required user flows.”
+
+
+### CR-UI-003 · 2026-11-19 · Animated navigation drawer and card hover feedback
+
+- **Baseline.** SRA §§4.1 and 4.9 specify PHMS operations, not motion design or drawer styling. Increment 1 UML is fixed.
+- **User request.** Animate the hamburger (three-line) navigation interface and use colors matching the shared PHMS theme. Give cards a slight lift when pointed to, without changing features.
+- **Implementation.** Kept Material 3 ModalNavigationDrawer (which handles its own open/close motion), applied a theme-container gradient to its sheet, animated the header appearance and hamburger icon tint/rotation, and added a reusable phmsHoverLift() modifier with a short scale/translation transition for hover or focus. Applied the modifier to Dashboard quick actions and hero, saved-doctor cards, and the Settings card. Pending teammate modules remain noninteractive.
+- **Classification, approval and status.** User-requested visual enhancement. Committed on feature/registration-login; build, accessibility and Android interaction checks not executed here. No formal instructor approval is implied.
+- **UML impact.** None. Only drawing, pointer/focus presentation and existing drawer animation are affected. Authentication, record storage and modeled activities remain unchanged.
+- **Affected tests.** Android compile, touch drawer open/close, swipe/Back behavior, focus navigation, mouse/trackpad hover, click target integrity, small screens, light/dark contrast, reduced-motion accessibility, animation smoothness and basic performance; all pending.
+- **Suggested SRA wording.** “The navigation drawer should offer lightweight accessible transitions, coordinated with the PHMS theme. Interactive cards may provide restrained hover/focus affordances without changing navigation or workflow outcomes.”

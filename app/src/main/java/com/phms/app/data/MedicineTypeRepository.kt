@@ -50,6 +50,9 @@ internal interface MedicineTypeDao {
     suspend fun hasAvailableName(userId: Long, normalizedName: String): Boolean
 
     @Query("SELECT id, name FROM medicine_types WHERE userId = :userId ORDER BY normalizedName, id")
+    suspend fun listOwned(userId: Long): List<MedicineTypeOption>
+
+    @Query("SELECT id, name FROM medicine_types WHERE userId = :userId ORDER BY normalizedName, id")
     fun observeOwned(userId: Long): Flow<List<MedicineTypeOption>>
 
     @Query("SELECT * FROM medicine_types WHERE id = :id AND userId = :userId")

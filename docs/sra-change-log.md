@@ -256,3 +256,20 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **Implemented change.** After a successful SAF CreateDocument save, the screen offers an ACTION_SEND sharesheet with URI read access. Export rows for deployed modules are gathered inside one Room transaction to avoid inconsistent cross-table reads. Export scope remains incomplete until all modules exist.
 - **Classification and status.** Refinement of SRA §4.9/006 within the existing Export activity; user-directed, code committed, not yet device-verified.
 - **UML and tests.** No new modeled flow states; verify picker cancellation, sharesheet read grants, scope isolation, record consistency, and data redaction on an emulator. No new tests executed.
+
+
+### CR-DASH-001 · 2026-11-19 · Dashboard navigation and Settings hub
+
+- **Baseline.** SRA §4.1/002 leads to system/dashboard access after successful sign-in. §4.9/001–007 defines Data Maintenance operations; the SRA does not prescribe a navigation drawer or Settings organization.
+- **Request and implementation.** User requested a modern animated Dashboard with a standard three-line side menu, arranged by functional priority, and a Settings section. The signed-in landing page now retains the Dashboard title, a menu grouped as Dashboard, Health tracking, Records, Care and alerts, Data Maintenance, Settings, and Logout. Only implemented feature destinations are enabled. Absent teammate modules are explicitly labeled Coming soon. Settings links to Export and Delete Account and discloses that Cloud Backup/Restore are not available. The dashboard uses a restrained entrance animation and reuses Compose Material 3; no competing navigation library was added.
+- **Classification / approval / status.** User-requested UI and navigation enhancement; committed, not compiled or emulator-tested. This is not instructor approval of revised SRA wording.
+- **UML impact and evidence.** The landing screen is downstream of the successful System Access transition in Increment 1 §3.2. A drawer is only a presentation/navigation grouping at the diagram's abstraction level. It does not change registration, login, recovery or Data Maintenance activity order. No UML edit proposed.
+- **Affected tests.** Successful sign-in opens Dashboard, menu open/close, available destinations, Coming soon disabled, Settings/Export/Delete flows, logout confirmation, Back navigation, screen-reader labels, entrance-animation accessibility, account switch and idle expiry. Pending.
+- **Proposed SRA wording.** “After successful sign-in, open Dashboard. Organize available PHMS modules in a navigation drawer and group account/data-management actions under Settings. Unavailable modules must not advertise working behavior.”
+
+### CR-DM-006 follow-up · Saved files not opening during local user test
+
+- **Observed issue.** User reports PDF and CSV files are saved but cannot be opened. The exact viewer error and file bytes have not been captured, so the underlying cause remains unconfirmed.
+- **Implemented response.** Added an Open saved export action using Android ACTION_VIEW with MIME type and temporary URI read permission; if no viewer exists or access fails, the UI directs the user to Share. Existing Android CreateDocument save and ACTION_SEND sharing are retained.
+- **Classification / approval / status.** User-reported defect under SRA §4.9/006. A usability mitigation is committed but does **not** prove file validity or resolve every viewer problem. Comprehensive verification is deferred at user's request.
+- **UML impact, tests, and wording.** Within the existing Export activity; no diagram change. Pending tests include actual PDF rendering/CSV parsing, nonempty output, viewer availability, SAF URI permission, cancellation, data exclusion, content type, and corrupted output. Suggested SRA wording: “After producing a valid PDF or CSV document, allow opening through a compatible app or sharing using temporary read permissions.”

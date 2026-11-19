@@ -25,7 +25,10 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
 
     FeaturePage {
         Heading("Notes")
-        TextButton(onClick = onExit, enabled = !task.busy) { Text("Exit screen") }
+        TextButton(
+            onClick = { editor = null; deleting = null; onExit() },
+            enabled = !task.busy
+        ) { Text("Exit screen") }
         if (task.error.isNotEmpty()) {
             Text(task.error)
             TextButton(onClick = { reload() }, enabled = !task.busy) { Text("Reload notes") }
@@ -42,7 +45,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                 }
             }
         } else {
-            Button(onClick = { editor = HealthNote(author = author) }, enabled = !task.busy) { Text("Add note") }
+            Button(onClick = { editor = HealthNote(author = author) }, enabled = !task.busy && author.isNotBlank()) { Text("Add note") }
             Field("Find a note or article", query) { query = it }
             val keyword = query.trim()
             val matches = notes.filter { note ->
@@ -50,7 +53,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                     .plus(note.fields.values).any { it.contains(keyword, ignoreCase = true) }
             }
             if (keyword.isEmpty()) {
-                Text("Recommended from your saved articles")
+                Text("Recently saved health articles")
                 val articles = notes.filter { it.type == NoteType.ARTICLE }
                     .sortedByDescending { it.fields["Date written (YYYY-MM-DD)"] }
                     .take(3)

@@ -85,11 +85,23 @@ class DoctorRepositoryTest {
         assertTrue(first.observeDoctors().first().isEmpty())
     }
 
+    @Test
+    fun editingRequiresOwnershipAndKeepsRecordIdentity() = runBlocking {
+        first.add("Dr. Original", "202-555-0101", "", "US")
+        val existing = first.observeDoctors().first().single()
+        assertTrue(!second.edit(existing.id, "Dr. Wrong", "", "wrong@example.test", "US"))
+        assertTrue(first.edit(existing.id, "Dr. Updated", "", "updated@example.test", "US"))
+        val updated = first.observeDoctors().first().single()
+        assertEquals(existing.id, updated.id)
+        assertEquals("Dr. Updated", updated.name)
+        assertEquals("updated@example.test", updated.email)
+    }
+
     private class FakeDoctorDao : DoctorDao {
         private val doctors = MutableStateFlow<List<DoctorEntity>>(emptyList())
 
         override suspend fun insert(doctor: DoctorEntity) {
-            doctors.value += doctor
+            doctors.value += doctor.copy(id = (doctors.value.maxOfOrNull { it.id } ?: 0L) + 1L)
         }
 
         override suspend fun listForUser(userId: Long): List<DoctorEntity> =

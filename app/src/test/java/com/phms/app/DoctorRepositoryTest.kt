@@ -92,6 +92,23 @@ class DoctorRepositoryTest {
             doctors.value += doctor
         }
 
+        override suspend fun findOwned(id: Long, userId: Long): DoctorEntity? =
+            doctors.value.firstOrNull { it.id == id && it.userId == userId }
+
+        override suspend fun updateOwned(
+            id: Long, userId: Long, name: String, phone: String?, email: String?,
+            phoneRegion: String?, phoneDialingCode: String?, phoneExtension: String?
+        ): Int {
+            val original = doctors.value.firstOrNull { it.id == id && it.userId == userId } ?: return 0
+            doctors.value = doctors.value.map {
+                if (it === original) original.copy(
+                    name = name, phone = phone, email = email, phoneRegion = phoneRegion,
+                    phoneDialingCode = phoneDialingCode, phoneExtension = phoneExtension
+                ) else it
+            }
+            return 1
+        }
+
         override fun observeForUser(userId: Long) = doctors.map { rows -> rows.filter { it.userId == userId } }
     }
 }

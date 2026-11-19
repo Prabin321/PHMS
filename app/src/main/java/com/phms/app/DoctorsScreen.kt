@@ -300,6 +300,8 @@ private fun AddDoctorForm(
                             onSaved()
                         } catch (_: SQLiteException) {
                             failed = true
+                        } catch (_: IllegalStateException) {
+                            failed = true
                         } finally {
                             onSaving(false)
                         }

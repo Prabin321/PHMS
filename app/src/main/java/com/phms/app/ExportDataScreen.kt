@@ -1,6 +1,8 @@
 package com.phms.app
 
 import android.content.Context
+import android.content.Intent
+import android.content.ClipData
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -125,6 +127,7 @@ internal fun ExportDataScreen(
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var desiredFormat by remember { mutableStateOf("csv") }
+    var savedFile by remember { mutableStateOf<Pair<Uri, String>?>(null) }
 
     fun save(uri: Uri?) {
         if (uri == null) {
@@ -135,13 +138,15 @@ internal fun ExportDataScreen(
             message = "Session ended; sign in to export."
             return
         }
+        savedFile = null
+        val exportFormat = desiredFormat
         working = true
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     val rows = SafeExport.snapshot(PhmsDatabase.get(context), userId)
                     if (!isStillSignedIn()) error("Session changed")
-                    if (desiredFormat == "csv") {
+                    if (exportFormat == "csv") {
                         context.contentResolver.openOutputStream(uri, "w")?.use {
                             it.write(SafeExport.csv(rows).toByteArray(Charsets.UTF_8))
                         } ?: error("Could not open destination")
@@ -149,7 +154,8 @@ internal fun ExportDataScreen(
                         SafeExport.pdf(context, uri, rows)
                     }
                 }
-                message = "Export saved successfully. You can share the file from your device's Files app."
+                savedFile = uri to exportFormat
+                message = "Export saved successfully."
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -181,6 +187,21 @@ internal fun ExportDataScreen(
             onClick = { desiredFormat = "pdf"; pdfLauncher.launch("phms-export.pdf") }
         ) { Text("Save PDF") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        savedFile?.let { (uri, format) ->
+            Button(
+                enabled = !working && isStillSignedIn(),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = if (format == "csv") "text/csv" else "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newUri(context.contentResolver, "PHMS export", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share PHMS export"))
+                }
+            ) { Text("Share saved export") }
+        }
         TextButton(onClick = onExit, enabled = !working) { Text("Exit screen") }
     }
 }

@@ -39,7 +39,7 @@ import com.phms.app.ui.theme.PHMSTheme
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, Doctors, AddMedicineType }
+private enum class DashboardPage { Overview, Doctors, AddMedicineType, EditRecords }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -215,11 +215,26 @@ class MainActivity : ComponentActivity() {
                                                 onExit = { dashboardPage = DashboardPage.Overview }
                                             )
                                         }
+                                        DashboardPage.EditRecords -> {
+                                            val database = PhmsDatabase.get(applicationContext)
+                                            val doctorRepository = remember(userId) {
+                                                DoctorRepository(database.doctorDao(), userId)
+                                            }
+                                            val typeRepository = remember(userId) {
+                                                MedicineTypeRepository(database, userId)
+                                            }
+                                            EditRecordsScreen(
+                                                doctorsRepository = doctorRepository,
+                                                typesRepository = typeRepository,
+                                                onExit = { dashboardPage = DashboardPage.Overview }
+                                            )
+                                        }
                                         DashboardPage.Overview -> AuthenticatedScreen(
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
-                                            onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType }
+                                            onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType },
+                                            onEditRecords = { dashboardPage = DashboardPage.EditRecords }
                                         )
                                     }
                                 }

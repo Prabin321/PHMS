@@ -104,6 +104,12 @@ class DoctorRepositoryTest {
             doctors.value += doctor.copy(id = (doctors.value.maxOfOrNull { it.id } ?: 0L) + 1L)
         }
 
+        override suspend fun deleteOwned(userId: Long): Int {
+            val sizeBefore = doctors.value.size
+            doctors.value = doctors.value.filterNot { it.userId == userId }
+            return sizeBefore - doctors.value.size
+        }
+
         override suspend fun listForUser(userId: Long): List<DoctorEntity> =
             doctors.value.filter { it.userId == userId }
 

@@ -26,7 +26,7 @@ internal fun DeleteAccountScreen(login: LoginViewModel, onExit: () -> Unit) {
     val result = login.deleteAccountResult
     BackHandler(enabled = !login.deletingAccount) { onExit() }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(24.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Delete Account", style = MaterialTheme.typography.headlineMedium)

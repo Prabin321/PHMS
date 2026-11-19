@@ -36,6 +36,8 @@ import com.phms.app.data.DoctorRepository
 import com.phms.app.data.MedicineTypeRepository
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.ui.theme.PHMSTheme
+import com.phms.app.ui.theme.PhmsBackdrop
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
@@ -186,15 +188,16 @@ class MainActivity : ComponentActivity() {
             PHMSTheme(darkTheme = darkTheme, dynamicColor = false) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                 ) { padding ->
-                    Box(
-                        Modifier.fillMaxSize()
-                            .padding(padding)
-                            .consumeWindowInsets(padding)
-                            .imePadding()
-                    ) {
+                    PhmsBackdrop {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .padding(padding)
+                                .consumeWindowInsets(padding)
+                                .imePadding()
+                        ) {
                         if (activeUserId != null) {
                             if (foreground) {
                                 key(activeUserId) {
@@ -308,6 +311,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

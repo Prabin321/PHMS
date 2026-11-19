@@ -25,31 +25,43 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
         private set
     var result by mutableStateOf<LoginResult?>(null)
         private set
+    var restartFailed by mutableStateOf(false)
+        private set
 
     fun submit(identifier: String, password: String) {
-        if (identifier.isBlank() || password.isEmpty()) return
+        if (identifier.isBlank() || password.isEmpty() || result.loginOperationEnded) return
         runOperation { loginService.submit(identifier, password) }
     }
 
     fun restart(identifier: String) {
-        if (result.loginOperationEnded) runOperation { loginService.restart(identifier) }
+        if (result.loginOperationEnded && identifier.isNotBlank()) {
+            runOperation(restarting = true) { loginService.restart(identifier) }
+        }
     }
 
-    private fun runOperation(operation: suspend () -> LoginResult) {
+    private fun runOperation(restarting: Boolean = false, operation: suspend () -> LoginResult) {
         if (loading || currentUserId.value != null) return
         loading = true
-        result = null
+        restartFailed = false
+        if (!restarting) result = null
         viewModelScope.launch {
             try {
-                result = operation()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SQLiteException) {
-                result = LoginResult.Unavailable
-            } catch (_: GeneralSecurityException) {
-                result = LoginResult.Unavailable
-            } catch (_: IllegalStateException) {
-                result = LoginResult.Unavailable
+                val outcome = try {
+                    operation()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: SQLiteException) {
+                    LoginResult.Unavailable
+                } catch (_: GeneralSecurityException) {
+                    LoginResult.Unavailable
+                } catch (_: IllegalStateException) {
+                    LoginResult.Unavailable
+                }
+                if (restarting && outcome != LoginResult.Restarted) {
+                    restartFailed = true
+                } else {
+                    result = outcome
+                }
             } finally {
                 loading = false
             }
@@ -57,7 +69,10 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearFeedback() {
-        if (!loading) result = null
+        if (!loading) {
+            result = null
+            restartFailed = false
+        }
     }
 
     fun logout() {

@@ -37,7 +37,7 @@ import com.phms.app.data.PhmsDatabase
 import com.phms.app.ui.theme.PHMSTheme
 import kotlinx.coroutines.delay
 
-private enum class AuthPage { Welcome, Login, Registration, RegistrationSuccess, Recovery }
+private enum class AuthPage { Welcome, Login, Registration, Recovery }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -78,9 +78,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             var page by rememberSaveable { mutableStateOf(AuthPage.Welcome) }
+            var loginIdentifier by rememberSaveable { mutableStateOf("") }
+            var registrationSucceeded by rememberSaveable { mutableStateOf(false) }
             var passwordResetSucceeded by rememberSaveable { mutableStateOf(false) }
             val result = registration.result
-            val showRegistrationSuccess = result is RegistrationResult.Success || page == AuthPage.RegistrationSuccess
+            val registrationJustSaved = result is RegistrationResult.Success
+            val showRegistrationSuccess = registrationJustSaved || registrationSucceeded
+            val displayedPage = if (registrationJustSaved) AuthPage.Login else page
             val activeUserId by login.currentUserId.collectAsState()
 
             var showingDoctors by remember(activeUserId) { mutableStateOf(false) }
@@ -98,15 +102,19 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(activeUserId) {
                 if (activeUserId != null) {
+                    loginIdentifier = ""
+                    registrationSucceeded = false
                     passwordResetSucceeded = false
                     page = AuthPage.Login
                 }
             }
 
             LaunchedEffect(result) {
-                if (result is RegistrationResult.Success) {
+                if (registrationJustSaved) {
+                    login.clearFeedback()
+                    registrationSucceeded = true
                     passwordResetSucceeded = false
-                    page = AuthPage.RegistrationSuccess
+                    page = AuthPage.Login
                     registration.clearResult()
                 }
             }
@@ -133,16 +141,23 @@ class MainActivity : ComponentActivity() {
                     registration.clearResult()
                 }
             }
-            val openLoginAfterRegistration: () -> Unit = {
-                registration.clearResult()
+            val leaveLogin: () -> Unit = {
                 login.clearFeedback()
-                page = AuthPage.Login
+                loginIdentifier = ""
+                registrationSucceeded = false
+                passwordResetSucceeded = false
             }
             val returnToWelcome: () -> Unit = {
                 if (!login.loading) {
-                    login.clearFeedback()
-                    passwordResetSucceeded = false
+                    leaveLogin()
                     page = AuthPage.Welcome
+                }
+            }
+            val openRecovery: () -> Unit = {
+                if (!login.loading) {
+                    leaveLogin()
+                    recovery.clearFlow()
+                    page = AuthPage.Recovery
                 }
             }
             val logout: () -> Unit = {
@@ -150,11 +165,10 @@ class MainActivity : ComponentActivity() {
                 page = AuthPage.Login
                 login.logout()
             }
-            BackHandler(enabled = activeUserId == null && (showRegistrationSuccess || page != AuthPage.Welcome)) {
-                when {
-                    showRegistrationSuccess -> openLoginAfterRegistration()
-                    page == AuthPage.Registration -> returnToLogin()
-                    page == AuthPage.Recovery -> exitRecovery()
+            BackHandler(enabled = activeUserId == null && displayedPage != AuthPage.Welcome) {
+                when (displayedPage) {
+                    AuthPage.Registration -> returnToLogin()
+                    AuthPage.Recovery -> exitRecovery()
                     else -> returnToWelcome()
                 }
             }
@@ -197,47 +211,54 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                        } else if (showRegistrationSuccess) {
-                            // Discard the registration composition immediately, including its password and answer.
-                            RegistrationSuccessScreen(onLogin = openLoginAfterRegistration)
                         } else {
-                            Crossfade(targetState = page, label = "Authentication screen") { screen ->
-                                when (screen) {
-                                    AuthPage.Welcome -> WelcomeScreen(
-                                        onLogin = { page = AuthPage.Login },
-                                        onRegister = { page = AuthPage.Registration }
-                                    )
-                                    AuthPage.Login -> LoginScreen(
-                                        passwordResetSucceeded = passwordResetSucceeded,
-                                        loading = login.loading,
-                                        result = login.result,
-                                        onSubmit = login::submit,
-                                        onEdit = login::clearFeedback,
-                                        onRestart = login::restart,
-                                        onForgotPassword = {
-                                            if (!login.loading) {
-                                                login.clearFeedback()
-                                                recovery.clearFlow()
-                                                passwordResetSucceeded = false
-                                                page = AuthPage.Recovery
+                            // Reset the transition on a successful save so the old form is disposed immediately.
+                            key(showRegistrationSuccess) {
+                                Crossfade(targetState = displayedPage, label = "Authentication screen") { screen ->
+                                    when (screen) {
+                                        AuthPage.Welcome -> WelcomeScreen(
+                                            onLogin = { page = AuthPage.Login },
+                                            onRegister = { page = AuthPage.Registration }
+                                        )
+                                        AuthPage.Login -> {
+                                            val loginResult = login.result
+                                            if (loginResult.loginOperationEnded) {
+                                                LoginOperationEndedScreen(
+                                                    rejected = loginResult is LoginResult.Rejected,
+                                                    restarting = login.loading,
+                                                    restartFailed = login.restartFailed,
+                                                    onRestart = { login.restart(loginIdentifier) },
+                                                    onForgotPassword = openRecovery,
+                                                    onBack = returnToWelcome
+                                                )
+                                            } else {
+                                                LoginScreen(
+                                                    identifier = loginIdentifier,
+                                                    onIdentifierChange = { loginIdentifier = it },
+                                                    registrationSucceeded = showRegistrationSuccess,
+                                                    passwordResetSucceeded = passwordResetSucceeded,
+                                                    loading = login.loading,
+                                                    result = loginResult,
+                                                    onSubmit = login::submit,
+                                                    onEdit = login::clearFeedback,
+                                                    onForgotPassword = openRecovery,
+                                                    onBack = returnToWelcome,
+                                                    onRegister = {
+                                                        leaveLogin()
+                                                        page = AuthPage.Registration
+                                                    }
+                                                )
                                             }
-                                        },
-                                        onBack = returnToWelcome,
-                                        onRegister = {
-                                            login.clearFeedback()
-                                            passwordResetSucceeded = false
-                                            page = AuthPage.Registration
                                         }
-                                    )
-                                    AuthPage.RegistrationSuccess -> Unit
-                                    AuthPage.Recovery -> RecoveryScreen(recovery, onExit = exitRecovery)
-                                    AuthPage.Registration -> RegistrationScreen(
-                                        saving = registration.isSaving || result is RegistrationResult.Success,
-                                        saveFailed = result != null && result !is RegistrationResult.Success,
-                                        onSubmit = registration::submit,
-                                        onEdit = registration::clearResult,
-                                        onExit = returnToLogin
-                                    )
+                                        AuthPage.Recovery -> RecoveryScreen(recovery, onExit = exitRecovery)
+                                        AuthPage.Registration -> RegistrationScreen(
+                                            saving = registration.isSaving,
+                                            saveFailed = result != null,
+                                            onSubmit = registration::submit,
+                                            onEdit = registration::clearResult,
+                                            onExit = returnToLogin
+                                        )
+                                    }
                                 }
                             }
                         }

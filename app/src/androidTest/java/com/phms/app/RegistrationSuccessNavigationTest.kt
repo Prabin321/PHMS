@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.RegistrationInput
 import com.phms.app.data.normalizeAccountIdentifier
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
@@ -16,7 +17,7 @@ class RegistrationSuccessNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun savedRegistrationShowsStandaloneSuccessAndLoginDoesNotReopenTheForm() {
+    fun savedRegistrationShowsSuccessOnLoginWithoutAuthenticatingOrReopeningTheForm() {
         val userId = "Success" + UUID.randomUUID().toString().replace("-", "")
         val database = PhmsDatabase.get(compose.activity.applicationContext)
         try {
@@ -36,22 +37,29 @@ class RegistrationSuccessNavigationTest {
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("Registration successful").fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText("First Name *").assertDoesNotExist()
-            compose.onNodeWithText("Dashboard").assertDoesNotExist()
-            compose.onNodeWithText("User ID or email *").assertDoesNotExist()
+            assertRegistrationSuccessOnLogin()
 
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithText("Registration successful").assertExists()
-            compose.onNodeWithText("Login").performClick()
-            compose.onNodeWithText("User ID or email *").assertExists()
-            compose.onNodeWithText("Registration successful").assertDoesNotExist()
+            assertRegistrationSuccessOnLogin()
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Welcome to PHMS").assertExists()
             compose.onNodeWithText("First Name *").assertDoesNotExist()
+            compose.onNodeWithText("Registration successful").assertDoesNotExist()
         } finally {
             database.openHelper.writableDatabase.execSQL(
                 "DELETE FROM users WHERE loginIdKey = ?", arrayOf(normalizeAccountIdentifier(userId))
             )
+        }
+    }
+
+    private fun assertRegistrationSuccessOnLogin() {
+        compose.onNodeWithText("Registration successful").assertExists()
+        compose.onNodeWithText("User ID or email *").assertExists()
+        compose.onNodeWithText("First Name *").assertDoesNotExist()
+        compose.onNodeWithText("Dashboard").assertDoesNotExist()
+        compose.runOnIdle {
+            val login = ViewModelProvider(compose.activity)[LoginViewModel::class.java]
+            assertNull(login.currentUserId.value)
         }
     }
 }

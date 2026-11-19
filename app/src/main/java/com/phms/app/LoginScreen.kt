@@ -3,11 +3,13 @@ package com.phms.app
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,11 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -38,17 +41,18 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun LoginScreen(
+    identifier: String,
+    onIdentifierChange: (String) -> Unit,
+    registrationSucceeded: Boolean,
     passwordResetSucceeded: Boolean,
     loading: Boolean,
     result: LoginResult?,
     onSubmit: (String, String) -> Unit,
     onEdit: () -> Unit,
-    onRestart: (String) -> Unit,
     onForgotPassword: () -> Unit,
     onBack: () -> Unit,
     onRegister: () -> Unit
 ) {
-    var identifier by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
@@ -58,9 +62,8 @@ internal fun LoginScreen(
     val passwordTarget = remember { FormFieldTarget() }
     val identifierMissing = submitted && identifier.isBlank()
     val passwordMissing = submitted && password.isEmpty()
-    val operationEnded = result.loginOperationEnded
     val submit: () -> Unit = {
-        if (!loading && !operationEnded) {
+        if (!loading) {
             submitted = true
             when {
                 identifier.isBlank() -> identifierTarget.reveal(scope)
@@ -79,6 +82,30 @@ internal fun LoginScreen(
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("Login", style = MaterialTheme.typography.headlineMedium)
+        if (registrationSucceeded) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.clearAndSetSemantics { }
+                    ) {
+                        Text("✓", Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    }
+                    Text("Registration successful", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
         RequiredFieldsNote()
         if (identifierMissing || passwordMissing) RequiredFieldsError()
         if (passwordResetSucceeded) {
@@ -91,7 +118,7 @@ internal fun LoginScreen(
         OutlinedTextField(
             value = identifier,
             onValueChange = {
-                identifier = it
+                onIdentifierChange(it)
                 onEdit()
             },
             modifier = identifierTarget.modifier().fillMaxWidth().requiredField(),
@@ -112,13 +139,13 @@ internal fun LoginScreen(
             modifier = passwordTarget.modifier().fillMaxWidth().requiredField(),
             label = { Text("Password *") },
             singleLine = true,
-            enabled = !loading && !operationEnded,
+            enabled = !loading,
             isError = passwordMissing,
             supportingText = if (passwordMissing) ({ Text("Enter your password") }) else null,
             shape = MaterialTheme.shapes.medium,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
-                TextButton(onClick = { passwordVisible = !passwordVisible }, enabled = !loading && !operationEnded) {
+                TextButton(onClick = { passwordVisible = !passwordVisible }, enabled = !loading) {
                     Text(if (passwordVisible) "Hide" else "Show")
                 }
             },
@@ -160,25 +187,7 @@ internal fun LoginScreen(
         if (result == LoginResult.Restarted) {
             Text("New login attempt started.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (operationEnded) {
-            Text(
-                "Operation failed. Please use Forgot Password.",
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.error
-            )
-            Button(
-                onClick = {
-                    password = ""
-                    passwordVisible = false
-                    submitted = false
-                    onRestart(identifier)
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Start new login attempt")
-            }
-        }
-        Button(onClick = submit, enabled = !loading && !operationEnded, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = submit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
             if (loading) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text("Signing in…", modifier = Modifier.padding(start = 8.dp))
@@ -194,6 +203,52 @@ internal fun LoginScreen(
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack, enabled = !loading) { Text("Cancel") }
             TextButton(onClick = onBack, enabled = !loading) { Text("Exit screen") }
+        }
+    }
+}
+
+@Composable
+internal fun LoginOperationEndedScreen(
+    rejected: Boolean,
+    restarting: Boolean,
+    restartFailed: Boolean,
+    onRestart: () -> Unit,
+    onForgotPassword: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text("Login", style = MaterialTheme.typography.headlineMedium)
+        if (rejected) {
+            Text("Incorrect username or password", color = MaterialTheme.colorScheme.error)
+        }
+        Text(
+            "Operation failed. Please use Forgot Password.",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error
+        )
+        if (restartFailed) {
+            Text(
+                "Could not start a new login attempt. Please try again.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        Button(onClick = onRestart, enabled = !restarting, modifier = Modifier.fillMaxWidth()) {
+            if (restarting) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("Starting…", modifier = Modifier.padding(start = 8.dp))
+            } else {
+                Text("Start new login attempt")
+            }
+        }
+        TextButton(onClick = onForgotPassword, enabled = !restarting) { Text("Forgot password?") }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onBack, enabled = !restarting) { Text("Cancel") }
+            TextButton(onClick = onBack, enabled = !restarting) { Text("Exit screen") }
         }
     }
 }

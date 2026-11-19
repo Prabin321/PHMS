@@ -1,0 +1,185 @@
+# PHMS SRA change log and UML compatibility audit
+
+Initial audit date **2026-11-18** (America/Chicago). Code reviewed on `feature/registration-login` at `9d0214a`. Follow-up entries record subsequent changes.
+
+The requirements baseline is the supplied **Increment 2 SRA v1.0**. The fixed design baseline is the supplied **Increment 1 UML v1.0**. Page numbers below are printed pages. The SRA figures and PHMS test plan are supporting references. The SRA and UML PDFs are unchanged. Historic dates are the first supporting commit dates for the listed behavior, in the project time zone. Identifiers beginning with CR refer to this log. Approval refers to the recorded project request or engineering decision. It does not establish a revised SRA or stakeholder sign-off. Suggested wording is for review. Where a conflict exists, the wording below describes the UML-preserving alternative.
+
+## Prospective review rule
+
+### CR-AUD-001 · 2026-11-18 · Fixed UML review gate
+
+- **Baseline.** SRA v1.0 §4 and its supporting §5.2 figures. Increment 1 UML §§2–3 remains the fixed design constraint. Neither document specifies a change-log process.
+- **Request and reason.** Record each new request as soon as it is made and check the affected diagrams before implementation so later SRA edits do not force a UML revision. Keep approved compatible enhancements and leave existing work in place pending a decision on conflicts.
+- **Classification, approval and status.** Ambiguity resolution for project governance. User directed. The process and initial audit are documented. No app changes were made.
+- **UML impact.** None. This sets a review process without changing behavior. For future requests, inspect the relevant diagrams as rendered and check states, transitions, activities, interactions, classes, and relationships. Proceed with presentation-only changes that preserve them. Hold any conflicting or uncertain change and propose a compatible alternative. Request the relevant attachment if it is unavailable or unreadable.
+- **Affected tests.** Record the affected test IDs and distinguish executed, compiled-only, and pending checks in each checkpoint report. Preserve the original test plan and record recommended expectation updates here.
+- **Suggested SRA wording.** “Maintain traceability for proposed changes to SRA v1.0. Assess each against the fixed Increment 1 UML before implementation, and record approval, impact, and verification at each checkpoint.”
+
+## Registration and Login
+
+### CR-AUTH-001 · 2026-11-17 · Animated Welcome and authentication entry
+
+- **Baseline.** SRA §4.1/001–002 starts from an already loaded application. New users register before access and existing users authenticate to reach the dashboard.
+- **Request and reason.** Add a welcoming branded entry with Login and Create Account actions, a mascot, reduced-motion-aware animation, and a consistent theme.
+- **Classification, approval and status.** UI improvement for styling and animation. The separate initial route is a possible navigation deviation. User requested. Implemented in `a3fe2fa`. Audit finding retained for review.
+- **UML impact.** Unresolved at the entry boundary. Increment 1 §3.2, p. 6 (PDF p. 7), starts in **Login**, with the activity “Display login and registration options.” Welcome presents those options, so it could be part of that activity at the diagram’s level. The app puts Submit and Forgot Password on a separate route reached by another action, and Back returns to Welcome. If that route split represents distinct workflow states, it changes the modeled entry. Colors, layout, and motion within the Login state have no impact.
+- **Affected tests.** Registration and Login TC1 and TC8 entry steps. `RegistrationSuccessNavigationTest`, `LogoutNavigationTest`, and `RecoveryNavigationTest` currently begin from Welcome.
+- **Suggested SRA wording and smallest adjustment.** “Display the login form and the option to register on the initial authentication screen. The screen may use the welcome branding and optional motion.” Put the welcome theme on Login and retain the existing Login → Register choice.
+
+### CR-REG-001 · 2026-11-17 · Duplicate rules and protected local credentials
+
+- **Baseline.** SRA §4.1/001 prohibits duplicate registration, requires permanent saves, and defines User ID and password rules. §2.2 Objectives 2 and 6 specify on-device SQLite and secure password and security-answer storage. §4.1/002 accepts User ID or email.
+- **Request and reason.** Independently enforce case-insensitive uniqueness for User ID and email, keep their display capitalization, and use shared Room storage with salted credential hashes to support durable authentication.
+- **Classification, approval and status.** Ambiguity resolution for duplicate matching and an implementation decision for secure storage. User approved the normalization and uniqueness policy. Implemented in `80e53cb` with subsequent login integration.
+- **UML impact.** None at the workflow level. Increment 1 §3.2 already has Register success and failure and a credential validation gate. These checks refine the existing operation. For class coverage limits, see CR-MODEL-001. Supporting SRA Fig. 5.2.1, p. 24, distinguishes `User.userId` from login identity. The database key and user-entered identifier serve those distinct roles.
+- **Affected tests.** Registration and Login TC2–TC5, TC7, TC8 and TC18. `RegistrationValidationTest`, `UserRepositoryTest`, `PasswordHasherTest`, and `LoginServiceTest`. TC18’s separate stakeholder acceptance criteria for secure storage remain pending.
+- **Suggested SRA wording.** “Normalize the User ID and email independently for lookup by trimming surrounding whitespace and applying locale-neutral lowercase. Reject a duplicate normalized ID or email. Preserve entered capitalization for display and preserve passwords exactly as entered when hashing. Store independently salted password and security-answer verifiers.”
+
+### CR-REG-002 · 2026-11-18 · Dedicated registration success screen
+
+- **Baseline.** SRA §4.1/001 says, on success, the user returns to Login with “Registration successful.”
+- **Request and reason.** Show a distinct confirmation screen after a committed account save. Provide a clear Login action and discard the completed form and sensitive inputs.
+- **Classification, approval and status.** Deviation from the direct destination in the baseline. User requested and implemented it in `d835e81`. Superseded by CR-REG-003.
+- **UML impact.** Revision required for that standalone route. Increment 1 §3.2, p. 6 (PDF p. 7), has **Register → Login** labeled “Registration successful.” An intermediate screen that waits for a Login tap or Back adds a user-triggered transition. The checkmark, accessible confirmation, and removal of the form fit within the direct transition.
+- **Affected tests.** Registration and Login TC1 and TC7. The prior `RegistrationSuccessNavigationTest` expected the intermediate screen and its Login action. See CR-REG-003 for the new expectation.
+- **Suggested SRA wording and smallest adjustment.** “After a successful save, open Login immediately and display ‘Registration successful’ with a confirmation indicator. Clear the completed form and require a separate sign-in.” Present the confirmation in Login itself.
+
+### CR-REG-003 · 2026-11-18 · Restore the direct registration-success transition
+
+- **Baseline.** SRA §4.1/001 returns the user to Login on a successful save with “Registration successful.”
+- **Request and reason.** Remove the separate confirmation route and show the checkmark and confirmation on Login to preserve the fixed Register → Login transition. Discard the completed form and its sensitive values.
+- **Classification, approval and status.** UI improvement and removal of the deviation in CR-REG-002. User directed and implemented. The success banner is shown only following a successful save, survives activity recreation while on Login, and is dismissed when leaving Login. Sign-in still requires separate credentials.
+- **UML impact.** None. Increment 1 §3.2, p. 6 (PDF p. 7), has a single **Register → Login** transition on success. The app discards the form immediately, then displays the confirmation as part of Login.
+- **Affected tests.** Registration and Login TC1 and TC7. Updated `RegistrationSuccessNavigationTest` checks Login after saving and after recreation, access without a session, and Back behavior. Device execution is pending.
+- **Suggested SRA wording.** “After saving a new account, return immediately to Login with ‘Registration successful’ and a confirmation indicator. Clear the registration form. The user signs in separately.”
+
+### CR-AUTH-002 · 2026-11-17 · Form presentation and failure feedback
+
+- **Baseline.** SRA §4.1/001 and /003 prescribe “Operation failed, please try again” for operation failures. §4.1/002 specifies the retry limit and recovery recommendation and leaves credential-rejection wording open. The listed form actions and required inputs are unchanged.
+- **Request and reason.** Improve form spacing, scrolling, keyboard access, password visibility, required markers and inline errors. Use consistent feedback for wrong passwords and unknown identifiers. Keep technical failure, missing input, and recovery guidance distinct.
+- **Classification, approval and status.** UI improvement. User requested. Implemented in `41faf57` and `5fa616e`, with form polish in earlier checkpoints.
+- **UML impact.** None for layout and wording within an existing state or transition. Increment 1 §3.2, p. 6 (PDF p. 7), still maps credential rejection to retry or **Failed**. The copy “Incorrect username or password” applies to those checks without disclosing which matched. The third failure shows an operation-failed message with recovery guidance, which differs in wording from the diagram’s “Operation failed Please try again” activity. If that activity is treated as literal copy, retain the generic sentence on the final failure and display the recovery recommendation alongside it. Operation-boundary treatment of repeated submissions is assessed separately in CR-AUTH-003.
+- **Affected tests.** Registration and Login TC2–TC7, TC9, TC12 and TC13. `RequiredFieldsTest`, `RegistrationRestorationTest` and `LoginServiceTest`. Update presentation expectations for credential rejection while retaining SRA failure text for registration and recovery.
+- **Suggested SRA wording.** “Indicate required fields accessibly and show field-specific validation. Use ‘Incorrect username or password’ for both an unknown identifier and incorrect password. Keep the recovery recommendation on the final failed attempt and generic feedback for technical errors.”
+
+### CR-LOGIN-001 · 2026-11-17 · Three-attempt operation and explicit restart
+
+- **Baseline.** SRA §4.1/002 allows a maximum of three tries, recommends Forgot Password after the third failed try, and requires the login count to reset on success. It leaves counter scope, persistence, and new-operation entry unspecified.
+- **Request and reason.** Share a persisted count across a registered account’s ID and email aliases. Count unknown identifiers in memory. End the three-try operation and provide an explicit action that clears the ended operation’s counter and password input so recovery is not the only way to sign in again.
+- **Classification, approval and status.** Ambiguity resolution with an added navigation transition. User approved the counter and explicit restart policy. Initially implemented in `698c725`. CR-LOGIN-003 replaces the in-form restart while preserving the approved counter policy. The cutoff follows SRA prose.
+- **UML impact.** Revision required to model a restart edge from the same ended workflow. Increment 1 §3.2, p. 6 (PDF p. 7), shows initial **Login** with `count = 0`, the under-limit return to Login, and **Failed → final** without a restart edge. Credential success fits the existing check. Retaining a completed count across app restarts works as bookkeeping for the ended operation. Starting a new invocation should enter through the existing zero-count initialization. Separately, the diagram tests `count < 3` or `count >= 3` on arrows that also increment `count`. Reading those guards as pre-increment permits a fourth try. The implementation follows the explicit three-try SRA wording.
+- **Affected tests.** Registration and Login TC8–TC10. `LoginServiceTest` and `LoginPersistenceTest` cover aliases, the cutoff, restart, and clearing the counter. Add an acceptance check distinguishing a fresh operation from a fourth attempt in the ended operation.
+- **Suggested SRA wording and smallest adjustment.** “End the current login operation on its third failed credential check and recommend Forgot Password. To try again, the user starts a new login operation from the existing Login entry with a fresh attempt budget.” End the failed flow before offering the normal Login entry. If restart stays one tap, treat that tap as entry into a new invocation outside the ended workflow and confirm that interpretation with the team before changing code.
+
+### CR-LOGIN-003 · 2026-11-18 · Enter a fresh Login operation after failure
+
+- **Baseline.** SRA §4.1/002 ends the operation on the third failure and recommends Forgot Password. It specifies a successful-login reset and leaves fresh-operation entry and counter persistence undefined.
+- **Request and reason.** Keep explicit restart available as entry into a fresh invocation. Remove the ended operation’s credential form and password state when the third failure is reached.
+- **Classification, approval and status.** User-directed ambiguity resolution. Implemented. The first two failures permit retries. After the third, the end screen shows failure and recovery guidance without a Submit action. “Start new login attempt” resets the ended count for the same identifier and opens a fresh form with an empty password. A failed reset leaves the operation ended. Restart never authenticates.
+- **UML impact.** None under the approved operation boundary. Increment 1 §3.2, p. 6 (PDF p. 7), ends credential submission at **Failed → final**. The entry action exists outside the ended operation and invokes the initial **Login** state with a zero counter. The account count remains shared across ID and email and persisted across app restarts. Before validating credentials the app checks for an already-ended operation. Unknown-identifier counts remain in process memory. The implementation follows the SRA’s three-try limit despite the diagram’s guard/increment ambiguity recorded in CR-LOGIN-001.
+- **Affected tests.** Registration and Login TC8–TC10. `LoginServiceTest` covers retry, rejection, alias handling and restart. `LoginPersistenceTest` covers reopening Room and the persisted count. New `LoginRetryNavigationTest` checks the terminal state, entry into a fresh Login form, password reentry, and separate authentication. Device execution is pending.
+- **Suggested SRA wording.** “On the third failed credential check, end the login operation and recommend Forgot Password. The user may explicitly start a fresh Login operation. Reset the ended operation’s counter for the same identifier and require a new password submission. Persist the registered account’s count across restarts and apply it to both User ID and email.”
+
+### CR-LOGIN-002 · 2026-11-17 · Forgot username availability and recovery links
+
+- **Baseline.** SRA §4.1/002 lists “Forgot ID or Password.” §4.1/003 specifies password reset only.
+- **Request and reason.** Place recovery links together, make password recovery easy to find, and show that “Forgot username?” is unavailable until a User ID recovery workflow is approved.
+- **Classification, approval and status.** UI improvement and recorded scope deviation for unavailable ID recovery. User requested. Implemented in `5fa616e`. ID recovery remains pending.
+- **UML impact.** None in the supplied design. Increment 1 §3.2, p. 6 (PDF p. 7), has a Forgot Password transition and no ID recovery state. “Username” refers to the existing User ID and creates no new account field.
+- **Affected tests.** Registration and Login TC8 and TC11. `RecoveryNavigationTest` covers entry to Forgot Password. Emulator verification of link placement, wrapping, and disabled state is pending.
+- **Suggested SRA wording.** “Provide a Forgot Password action. The User ID recovery control is unavailable until a separate workflow is approved.”
+
+### CR-REC-001 · 2026-11-18 · Combined recovery identity form
+
+- **Baseline.** SRA §4.1/003 requires User ID, registered email, and the answer to the security question established during registration. Verified identity permits entry and saving of a replacement password. Success resets the login count and opens Login.
+- **Request and reason.** Collect the identity inputs on one page and let the user select the registered question from the shared list. Check that selection against the saved question, keep the old password on failure, and supplement the required failure message with a mismatch explanation.
+- **Classification, approval and status.** UI improvement and ambiguity resolution for question selection. User requested. Implemented in `41faf57` and `b2506b5`.
+- **UML impact.** None for the combined form. Increment 1 §3.2, p. 6 (PDF p. 7), uses **Forgot Password → Reset a Password** on verified identity, then **Reset a Password → Login** on success. Field grouping and comparing the selected question refine verification. Password entry remains gated. See CR-REC-002 and CR-AUTH-003 for lock and repeat-submission effects.
+- **Affected tests.** Registration and Login TC11–TC13 and TC15. `RecoveryServiceTest`, `RecoveryPersistenceTest`, and `RecoveryNavigationTest`. Update TC11–TC12 to select the saved question and check that the mismatch explanation supplements the original message.
+- **Suggested SRA wording.** “Collect the User ID, registered email, selected security question, and answer together. Show replacement-password fields only once the values match the account. If identity verification or saving fails, keep the current password and show ‘Operation failed, please try again’. Add a generic mismatch explanation for an identity mismatch.”
+
+### CR-REC-002 · 2026-11-17 · Recovery-only lock and expiry
+
+- **Baseline.** SRA §4.1/003 says “Lock system after 3 tries” and leaves scope, duration, restart persistence and release undefined. It requires a successful password reset to reset the login count.
+- **Request and reason.** Lock recovery for 15 minutes after three completed identity mismatches, keep login subject to its own rules, and preserve registered-account locks across restarts. Track unknown IDs in process memory and avoid counting incomplete forms, Cancel, Exit, replacement validation, or storage failures.
+- **Classification, approval and status.** Ambiguity resolution. User approved these decisions explicitly. Implemented in `41faf57`, with one count per mismatched submission verified after `b2506b5`. Audit finding retained for review.
+- **UML impact.** Unresolved at the operation boundary. Increment 1 §3.2, p. 6 (PDF p. 7), draws failed identity verification to **Failed → final** and specifies no recovery lock or timed transition. A persisted eligibility check before a fresh Forgot Password invocation could preserve the graph. A locked or retrying state inside one invocation would require revision. See CR-AUTH-003 for how the current same-screen retries affect that reading.
+- **Affected tests.** Registration and Login TC12, TC14 and TC15. `RecoveryServiceTest` and `RecoveryPersistenceTest` cover the third failure, reopen, exact expiry, and counter clearing. Use the approved policy for TC14 only after recording the acceptance decision.
+- **Suggested SRA wording and UML-preserving alternative.** “After three failed verification operations, prevent new password-recovery verification for that registered account for 15 minutes. Persist the expiry across restarts. At expiry allow a fresh verification with a fresh budget. Apply the same budget in process memory to unknown IDs. Clear login and recovery counters on a successful reset.” Use the timer as an eligibility guard on a fresh invocation rather than adding a new recovery state or waiting transition.
+
+### CR-AUTH-003 · 2026-11-18 · Failure ends the submission or the whole flow
+
+- **Baseline.** SRA §4.1/001 and /003 require generic operation-failure feedback. §4.1/002 expressly allows Login retries within the limit. §4.1/001 and /003 do not define the screen destination after a failed save or recovery verification.
+- **Request and reason.** Keep registration entries and recovery progress available after failed submissions without reporting success or modifying a saved password. Show the required failure feedback.
+- **Classification, approval and status.** Ambiguity resolution for retry presentation. User-directed current behavior is implemented. The audit has not approved a UML interpretation for the failure boundary.
+- **UML impact.** Unresolved. Increment 1 §3.2, p. 6 (PDF p. 7), sends registration failure, verification failure, and password-save failure to **Failed → final**. The app retains the form and permits another submission subject to applicable guards. A layout that retains draft values outside the ended operation can be compatible. Retrying within the same modeled invocation would need an outgoing transition.
+- **Affected tests.** Registration and Login TC7, TC12–TC15. `UserRepositoryTest`, `RecoveryServiceTest`, and `RecoveryPersistenceTest`. A device check should distinguish failing a submission from restarting it.
+- **Suggested SRA wording and smallest adjustment.** “End the unsuccessful operation and display the required failure. A later submission starts a fresh invocation through the existing entry, with applicable attempt limits enforced.” Preserve input as a transient draft at that entry if the team confirms this operation boundary.
+
+### CR-SESSION-001 · 2026-11-18 · Logout confirmation and idle expiry
+
+- **Baseline.** SRA §4.1/004 requires Logout and Cancel, return to Login, separation between users, and automatic logout after 10 minutes of inactivity.
+- **Request and reason.** Confirm logout, clear protected navigation, and measure foreground and background inactivity without treating animations or background jobs as user activity.
+- **Classification, approval and status.** Ambiguity resolution for inactivity measurement and UI improvement for confirmation. User requested. Implemented in `878b199`.
+- **UML impact.** None in the supplied authentication operation. Increment 1 §3.2, p. 6 (PDF p. 7), grants **System Access** and reaches a final node. It does not detail the later Dashboard session. Normal logout ends that session as the SRA requires. §3.10’s delete-account branch uses logout after deletion and is unaffected. Supporting SRA Fig. 5.2.1, p. 24, already lists `RegistrationLogin.logout()`.
+- **Affected tests.** Registration and Login TC16–TC18. `SessionManagerTest` and `LogoutNavigationTest`. The emulator still needs Cancel, Back, the timeout boundary, background expiry, and multi-account navigation checks.
+- **Suggested SRA wording.** “Measure inactivity from the last user interaction using elapsed time, including time in the background. At 10 minutes, end the session and require Login before showing protected content. Offer Cancel when the user requests logout.”
+
+## Data Maintenance and shared phone handling
+
+### CR-DM-001 · 2026-11-18 · Doctor contact validation
+
+- **Baseline.** SRA §4.9/001, p. 21, collects doctor name, phone, and email. It requires a logged-in user, offers Submit, Cancel and Exit, and expects the saved doctor to be available to Communication. It does not specify a minimum contact combination or address syntax.
+- **Request and reason.** Require a name plus one valid contact method under the engineering contract. Allow email alone or phone alone, reject malformed supplied values, and show shared missing-contact guidance separately from field errors.
+- **Classification, approval and status.** Added requirement for validation and UI improvement for error and optional labels. The engineering contract documents the minimum contact rule. User requested format validation and conditional optional labels. Implemented in `382de55`, `200035b`, and `3ad5c2a`. Communication integration is still pending.
+- **UML impact.** None in the supplied diagrams. Increment 1 §3.10, p. 14 (PDF p. 15), models backup, restore, export, and delete account. It leaves Add Doctor form validation unspecified. §3.9, p. 13 (PDF p. 14), retains recipient validation before delivery to a saved doctor. A phone-only doctor cannot enter the email-delivery path until there is a suitable address.
+- **Affected tests.** Data Maintenance TC1 and the Add Doctor portion of TC4. `DoctorRepositoryTest`, `DoctorContactValidationTest`, and `DoctorPersistenceTest`. TC1’s Communication handoff remains pending.
+- **Suggested SRA wording.** “Require a doctor name and at least one valid contact method. Check each supplied phone number or email. Permit a blank contact field when the other contact is valid. Display a field error for malformed input and a shared instruction when both contacts are blank.”
+
+### CR-DM-002 · 2026-11-18 · Add Doctor and Saved Doctors tabs
+
+- **Baseline.** SRA §4.9/001 requires saving a doctor who is available to Communication and provides Submit, Cancel and Exit. It leaves the screen layout and post-save destination unspecified.
+- **Request and reason.** Show account-scoped contact cards with an empty state, keep drafts during tab switches, and return to a refreshed Saved Doctors view with a confirmation after save. Cancel and Exit discard the draft.
+- **Classification, approval and status.** UI improvement. User requested. Implemented in `9d0214a`.
+- **UML impact.** None. Increment 1 §3.10, p. 14 (PDF p. 15), does not contain an Add Doctor branch. Add Doctor and Saved Doctors are views in the existing maintenance interface. Save → list completes the addition and adds no backup, restore, export, deletion, or Communication operation. §3.9, p. 13 (PDF p. 14), still requires saved, user-scoped contacts. Supporting SRA Fig. 5.2.1, p. 24, already describes `DataMaintenance.addDoctor` and its Communication dependency.
+- **Affected tests.** Data Maintenance TC1 and the Add Doctor portion of TC4. `DoctorsTabsTest` covers empty state, save-to-list, draft preservation, and discard. `DoctorPersistenceTest` covers Room reopening and account isolation. The user reported that the Doctors emulator checks passed. Automated device execution and the Communication handoff remain pending.
+- **Suggested SRA wording.** “Present Add Doctor and Saved Doctors within Data Maintenance. Preserve unsent input during tab changes and discard it on Cancel or Exit. After a successful save, clear the draft and show the updated owner-scoped list and confirmation.”
+
+### CR-PHONE-001 · 2026-11-18 · International phone selection, validation and display
+
+- **Baseline.** SRA §4.1/001 requires a registration phone number. §4.9/001 lists doctor phone as a contact field. Neither prescribes national lengths, an input widget, or a display or storage format.
+- **Request and reason.** Use a searchable country selector and libphonenumber in Registration and Add Doctor, validate supplied numbers for the selected region, show national formatting, and retain the canonical number across edits and saves. Provide an accessible compact selector and clarify mismatched pasted country codes.
+- **Classification, approval and status.** UI improvement and added validation requirement. The user approved replacing the engineering contract’s universal 10-digit rule with a selected region and nonblank registration phone in `80e53cb`. The user later requested country-aware validation and formatting, implemented from `d835e81` through `3ad5c2a`. See CR-MODEL-001 for storage.
+- **UML impact.** None for presentation and input checks. Increment 1 §3.2, p. 6 (PDF p. 7), treats registration collection and validation as one flow. §§3.9–3.10, pp. 13–14, do not specify how phone entry looks or change the approved recipient sequence. The selector dialog and format feedback remain inside the existing activity.
+- **Affected tests.** Registration and Login TC1 and Data Maintenance TC1. `PhoneCountryPickerTest`, `PhoneNumberValidationTest`, `InternationalPhoneFieldTest`, `UserRepositoryTest`, and `DoctorPersistenceTest`. Include US and Nepal formats, invalid nine-digit US input, wrong-region paste, optional doctor phone, and legacy display. Device testing is pending.
+- **Suggested SRA wording.** “Validate supplied phone numbers using the selected region’s numbering rules. Display valid numbers in national format while preserving input during editing. Tell the user when a number conflicts with the selected region. Format validation does not establish ownership or reachability.”
+
+### CR-MODEL-001 · 2026-11-18 · Storage metadata and modeled relationships
+
+- **Baseline.** SRA §2.2 Objectives 2 and 6 require local SQLite storage and protected credentials. §§4.1/001–004 and 4.9/001 specify account and doctor behavior. Supporting SRA Fig. 5.2.1, p. 24, models `User`, `RegistrationLogin`, `DataMaintenance`, and `Communication`. It uses a string for the Communication phone and describes the Data Maintenance dependency that adds doctors.
+- **Request and reason.** Keep region and dialing code separate from phone text, use an E.164 base number for new saves, retain optional extensions separately, and preserve legacy values and owner scoping. Room entities, credential verifiers, timestamps, and session helpers support the current SRA workflow.
+- **Classification, approval and status.** Ambiguity resolution for storage representation, with a migration implementation decision for extensions. User requested canonical storage and legacy preservation. Implemented across `80e53cb`, `698c725`, `41faf57`, `382de55`, `d835e81`, and `200035b`. The fixed class model coverage remains unconfirmed.
+- **UML impact.** Unresolved for a full Increment 1 class and relationship comparison. Increment 1 §3.1, p. 5 (PDF p. 6), is a template placeholder. §3.6, p. 10, contains a Notes class diagram outside this change. §3.9, p. 13 (PDF p. 14), shows `getContacts(userId)`, a saved Doctor recipient, and delivery to `doctor.email`, with no phone attribute schema. The available models show no changed type or ownership relationship. The SRA’s system class diagram supports treating nullable phone columns, entity classes, hashing, and clocks as internal details, but does not fill the gap in the fixed Increment 1 class artifact.
+- **Affected tests.** Registration and Login TC1, TC8, TC11, TC16 and TC18 and Data Maintenance TC1. `UserRepositoryTest`, `LoginPersistenceTest`, `RecoveryPersistenceTest`, `DoctorPersistenceTest`, and `DoctorRepositoryTest`. Check legacy values, extension storage, owner isolation, security review, and future Communication integration separately.
+- **Suggested SRA wording and smallest adjustment if needed.** “Store E.164 base numbers for new accounts and doctors, with region, dialing code, and optional extension as storage metadata. Keep existing records unchanged and expose the contact through its owning user and existing phone value.” If a separate fixed class model is supplied, compare its attributes and multiplicities before further schema changes. Adapt persistence behind the existing contact boundary if necessary.
+
+## Baseline questions and scope boundaries
+
+- **Personal information.** SRA §2.1 Objective 1 also lists gender, age, weight, height, doctor name, doctor visits and checkup dates. The detailed §4.1/001 list omits those items, as does the current form. The test plan flags this as anomaly A3. Keep those fields open for SRA clarification.
+- **Communication.** Add Doctor persistence and account isolation are in place. The Communication participant and delivery sequence in Increment 1 §3.9 and the §4.9/001 handoff are still pending integration. Test plan Data Maintenance TC1 is incomplete until that handoff is verified.
+- **Remaining Data Maintenance.** DM-002 through DM-007 and teammate modules were not changed in this checkpoint. Review each request against the fixed diagrams before editing. In particular, §3.10 explicitly shows an encrypted backup uploaded to cloud storage and a verification step. A local-file-only interpretation should be reviewed before implementation.
+- **Test-plan references.** “Registration and Login TC” refers to the test plan table titled “Login and Registration.” “Data Maintenance TC” refers to its Data Maintenance table. The original plan remains unchanged.
+
+## Audit verification
+
+Reviewed the rendered Increment 1 §§3.1, 3.2, 3.9 and 3.10 and checked the Notes class diagram scope in §3.6. Cross-checked the SRA requirements and supporting figures, test-plan cases, current Kotlin routes, Room schema and migrations, and branch history.
+
+Gradle verified the debug app and Android test APKs were up to date. All 33 JVM tests ran and passed across nine suites. Android instrumentation, visual and screen-reader checks remain pending because there was no usable device or emulator in this workspace. The Communication handoff and fixed system class-model comparison also remain pending.
+
+The initial audit added only this document. The original artifacts, app implementation, and existing local work were preserved during that audit.
+
+### Authentication follow-up · 2026-11-18
+
+Added CR-REG-003 and CR-LOGIN-003 and marked their earlier implementations superseded. Rechecked the rendered Increment 1 §3.2 against the implementation. The separate registration-success route is gone. The third credential failure ends the operation and disposes of the form. The explicitly requested new operation enters Login only after the counter reset succeeds. No interpretation of the Welcome or recovery boundaries was implemented.
+
+The debug app and Android test APKs built successfully. All 33 JVM tests ran and passed. The direct-success and new-login-operation Android navigation tests compiled and remain pending device execution. The user separately reported passing Doctors emulator checks.

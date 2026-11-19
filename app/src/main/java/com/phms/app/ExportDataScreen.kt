@@ -58,6 +58,11 @@ internal object SafeExport {
         val user = db.userDao().findById(userId) ?: error("Account no longer exists")
         val doctors = db.doctorDao().listForUser(userId)
         val medicineTypes = db.medicineTypeDao().listOwned(userId)
+        val healthDao = db.healthRecordsDao()
+        val foods = healthDao.foods(userId)
+        val plans = healthDao.plans(userId)
+        val weights = healthDao.weights(userId)
+        val notes = healthDao.notes(userId)
         buildList {
             add(ExportRow("account", userId.toString(), "first_name", user.firstName))
             add(ExportRow("account", userId.toString(), "last_name", user.lastName))
@@ -74,6 +79,36 @@ internal object SafeExport {
             }
             medicineTypes.forEach { type ->
                 add(ExportRow("medicine_type", type.id.toString(), "name", type.name))
+            }
+            foods.forEach { food ->
+                val id = food.id.toString()
+                add(ExportRow("food", id, "day", food.day))
+                add(ExportRow("food", id, "name", food.name))
+                add(ExportRow("food", id, "calories", food.calories.toString()))
+                add(ExportRow("food", id, "diet_type", food.dietType))
+            }
+            plans.forEach { plan ->
+                val id = plan.day
+                add(ExportRow("daily_plan", id, "name", plan.name))
+                add(ExportRow("daily_plan", id, "target", plan.target?.toString().orEmpty()))
+                add(ExportRow("daily_plan", id, "adjustment", plan.adjustment.toString()))
+                add(ExportRow("daily_plan", id, "burned", plan.burned.toString()))
+            }
+            weights.forEach { weight ->
+                add(ExportRow("weight", weight.day, "kilograms", weight.kilograms.toString()))
+            }
+            notes.forEach { note ->
+                val id = note.id.toString()
+                add(ExportRow("note", id, "type", note.type))
+                add(ExportRow("note", id, "title", note.title))
+                add(ExportRow("note", id, "message", note.message))
+                add(ExportRow("note", id, "priority", note.priority.toString()))
+                add(ExportRow("note", id, "author", note.author))
+                add(ExportRow("note", id, "day", note.day))
+                healthDao.details(note.id)?.let { detail ->
+                    add(ExportRow("note", id, "fields_json", detail.fields))
+                    add(ExportRow("note", id, "favorite", detail.favorite.toString()))
+                }
             }
         }
     }
@@ -182,7 +217,7 @@ internal fun ExportDataScreen(
     ) {
         Text("Export Data", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Export includes account contact information, saved doctors, and private medicine types. " +
+            "Export includes account contact information, doctors, medicine types, Diet, Weight, and Notes. " +
                 "Missing teammate modules are not included. Credentials, hashes, security answers, and keys are excluded."
         )
         Button(

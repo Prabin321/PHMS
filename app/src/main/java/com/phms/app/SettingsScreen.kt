@@ -34,7 +34,7 @@ internal fun SettingsScreen(
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
         Text("Manage your PHMS account and personal records.")
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().phmsHoverLift(),
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.70f)

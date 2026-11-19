@@ -534,3 +534,14 @@ Use these exact strings (from the SRA) in `strings.xml`:
 8. **Integration gate:** Complete and review the foundation PR before Prabin hooks up final registration persistence or Sabik connects Vital Signs screens; both developers should first agree on the same User entity, UserDAO, and SessionManager API.
 
 **Checkpoint scope.** The registration working branch implements account creation, login with persisted attempts and timestamps, and process-memory sessions with logout confirmation and ten-minute inactivity expiry. Password recovery implements REG-003 and the approved recovery-only lock. Data Maintenance supports adding and listing doctors for the signed-in account (DM-001) and saving medicine types to the version 7 catalog (DM-002). The Communication and Medication picker handoffs, Forgot ID, and remaining health modules are pending. The database-session branch has a separate version-1 schema with the same file name. Reconcile the schemas and migrations together before integrating that branch.
+
+
+## November 19 implementation note — owner-scoped maintenance (provisional)
+
+The feature branch implements DM-003 editing for existing doctors and account-private medicine names, keeping IDs stable through ownership-qualified SQL updates. Shared starter medicine names remain immutable to an individual account. A separate Edit Records Compose screen is linked from the signed-in dashboard.
+
+DM-006 now has a field-whitelisted export for the **currently deployed** account contact, doctor and private medicine-type records. PDF uses Android PdfDocument; CSV uses record_type,record_id,field,value and RFC-style quoted values; Android CreateDocument and ACTION_SEND provide save/share. The export reads all included tables in one Room transaction. It does not yet cover modules not in the repository, and must be extended during integration.
+
+DM-007 now has current-password verification and a transactional owner deletion. Existing user-owned tables use ON DELETE CASCADE. Local deletion does **not** delete remote cloud files. Remote backup retention/deletion must be confirmed before claiming comprehensive deletion.
+
+**Integration gates:** Before connecting teammate modules, give each new user-owned entity a userId foreign key with CASCADE or an explicitly reviewed dependent cleanup; add explicit nondestructive Room migrations; extend owner-scoped export/backup/restore snapshot serializers; test relationships, failure atomicity and other-user preservation. The original SRA/UML remain authoritative; this engineering note is not instructor approval. The new code is not yet compiled or executed in an Android environment.

@@ -180,7 +180,7 @@ private fun SavedDoctors(
 @Composable
 private fun DoctorCard(doctor: DoctorEntity) {
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().phmsHoverLift(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)

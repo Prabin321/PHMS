@@ -53,7 +53,8 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                     .plus(note.fields.values).any { it.contains(keyword, ignoreCase = true) }
             }
             if (keyword.isEmpty()) {
-                Text("Recently saved health articles")
+                Text("Recommended articles from your saved collection")
+                Text("Shown by most recent written date; no external articles are fetched.")
                 val articles = notes.filter { it.type == NoteType.ARTICLE }
                     .sortedByDescending { it.fields["Date written (YYYY-MM-DD)"] }
                     .take(3)

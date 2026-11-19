@@ -86,7 +86,11 @@ internal object DoctorValidation {
     }
 }
 
-internal class DoctorRepository(private val dao: DoctorDao, private val userId: Long) {
+internal class DoctorRepository(
+    private val dao: DoctorDao,
+    private val userId: Long,
+    private val isSessionCurrent: () -> Boolean = { true }
+) {
     fun observeDoctors(): Flow<List<DoctorEntity>> = dao.observeForUser(userId)
 
     suspend fun edit(id: Long, name: String, phone: String, email: String, phoneRegion: String): Boolean {
@@ -97,6 +101,7 @@ internal class DoctorRepository(private val dao: DoctorDao, private val userId: 
         )
         val number = if (phone.isBlank()) null else requireNotNull(validatedPhoneNumber(phone, phoneRegion))
         val region = phoneRegion.takeIf { number != null }
+        check(isSessionCurrent()) { "Session ended or changed" }
         return dao.updateOwned(
             id = id, userId = userId, name = name.trim(),
             phone = number?.e164, email = email.trim().ifEmpty { null },
@@ -116,6 +121,7 @@ internal class DoctorRepository(private val dao: DoctorDao, private val userId: 
         val number = if (phone.isBlank()) null else requireNotNull(validatedPhoneNumber(phone, phoneRegion))
         val region = phoneRegion.takeIf { number != null }
 
+        check(isSessionCurrent()) { "Session ended or changed" }
         dao.insert(
             DoctorEntity(
                 userId = userId,

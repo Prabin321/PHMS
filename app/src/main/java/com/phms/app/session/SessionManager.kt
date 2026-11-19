@@ -3,7 +3,10 @@ package com.phms.app.session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal data class SessionStamp(val userId: Long, val generation: Long)
+
 internal class SessionManager(private val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private var generation: Long = 0L
     private val activeUser = MutableStateFlow<Long?>(null)
     val currentUserId = activeUser.asStateFlow()
     private val deadline = MutableStateFlow<Long?>(null)
@@ -11,12 +14,14 @@ internal class SessionManager(private val elapsedMillis: () -> Long = { System.n
 
     @Synchronized
     fun login(userId: Long) {
+        generation++
         deadline.value = elapsedMillis() + IDLE_TIMEOUT_MILLIS
         activeUser.value = userId
     }
 
     @Synchronized
     fun logout() {
+        generation++
         activeUser.value = null
         deadline.value = null
     }
@@ -43,6 +48,19 @@ internal class SessionManager(private val elapsedMillis: () -> Long = { System.n
     @Synchronized
     fun remainingIdleMillis(): Long? =
         deadline.value?.let { (it - elapsedMillis()).coerceAtLeast(0L) }
+
+    @Synchronized
+    fun stampFor(userId: Long): SessionStamp? =
+        if (activeUser.value == userId &&
+            (deadline.value ?: 0L) > elapsedMillis()
+        ) SessionStamp(userId, generation) else null
+
+    @Synchronized
+    fun isCurrent(stamp: SessionStamp?): Boolean =
+        stamp != null &&
+            activeUser.value == stamp.userId &&
+            generation == stamp.generation &&
+            (deadline.value ?: 0L) > elapsedMillis()
 
     private companion object {
         const val IDLE_TIMEOUT_MILLIS = 10 * 60 * 1000L

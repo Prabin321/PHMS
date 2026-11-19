@@ -545,3 +545,18 @@ DM-006 now has a field-whitelisted export for the **currently deployed** account
 DM-007 now has current-password verification and a transactional owner deletion. Existing user-owned tables use ON DELETE CASCADE. Local deletion does **not** delete remote cloud files. Remote backup retention/deletion must be confirmed before claiming comprehensive deletion.
 
 **Integration gates:** Before connecting teammate modules, give each new user-owned entity a userId foreign key with CASCADE or an explicitly reviewed dependent cleanup; add explicit nondestructive Room migrations; extend owner-scoped export/backup/restore snapshot serializers; test relationships, failure atomicity and other-user preservation. The original SRA/UML remain authoritative; this engineering note is not instructor approval. The new code is not yet compiled or executed in an Android environment.
+
+
+## Integration gate: Diet, Notes, Search source branch (reviewed 2026-11-19)
+
+The separate `diet-notes-search` branch currently contains `features/DietScreen.kt`, `NotesScreen.kt`, `SearchScreen.kt`, `FeatureUi.kt`, and `HealthStore.kt`. Its `HealthStore` extends `SQLiteOpenHelper` and writes to a separate `phms_features.db` with string `owner` columns; this conflicts with the existing single-Room-database and numeric `users.id` ownership contract. Its `SearchService` requires a `TeamSearchSource` provider for Vital Signs, Medication History and Appointments. Do not claim those categories are integrated or populated.
+
+**Required owner tasks before merger:**
+
+1. Preserve the feature screens and their behavior, but replace `HealthStore` access with shared Room-backed repositories and the session-bound numeric user ID. Do not add a competing production database.
+2. Define `food`, `daily_plan`, `weight`, `notes`, `note_details` Room entities with account ownership, stable IDs and foreign keys to `users.id`; create an explicit schema migration from current Room version 7. Child note details must cascade from notes. Import the old independent `phms_features.db` only when an unambiguous mapping from string owner to account ID is available, with transaction validation and no silent destruction.
+3. Update exported snapshot, encrypted cloud backup, transactional restore, and account-deletion cascade for every added table. Restore must handle cross-table relationships and primary-key collisions without affecting other accounts.
+4. Expose `SearchService` through repositories; supply actual owner-scoped `TeamSearchSource` implementations only after Vital Signs, Medication and Appointments are present. Unavailable categories remain explicitly unavailable.
+5. Add tests for persistence, multi-account isolation, migration preservation, edit/cancel, search correctness, export, backup integrity, atomic restore, and deletion. Do not merge to `main` before the shared build and tests pass.
+
+This is a code review contract, **not** a merge, a claim of completed integration, or an amendment to the fixed SRA/UML. The independent teammate branch remains unchanged.

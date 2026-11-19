@@ -1,25 +1,51 @@
 package com.phms.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
+// Logged-in landing page. Future teammate modules have disabled menu entries until integrated.
 @Composable
 internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
@@ -27,59 +53,165 @@ internal fun AuthenticatedScreen(
     onDoctors: () -> Unit,
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
-    onDeleteAccount: () -> Unit,
-    onExportData: () -> Unit
+    onExportData: () -> Unit,
+    onSettings: () -> Unit
 ) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf(false) }
-    val requestLogout: () -> Unit = {
+    var showContent by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { showContent = true }
+
+    fun go(action: () -> Unit) {
+        onInteraction()
+        scope.launch {
+            drawer.close()
+            action()
+        }
+    }
+    val requestLogout = {
         onInteraction()
         confirmLogout = true
     }
-    val cancelLogout: () -> Unit = {
-        onInteraction()
-        confirmLogout = false
+    BackHandler(enabled = drawer.currentValue == DrawerValue.Closed && !confirmLogout) {
+        requestLogout()
     }
-    BackHandler(enabled = !confirmLogout, onBack = requestLogout)
     if (confirmLogout) {
         AlertDialog(
-            onDismissRequest = cancelLogout,
+            onDismissRequest = { confirmLogout = false },
             title = { Text("Log out?") },
+            text = { Text("You will need to sign in again to see your records.") },
             confirmButton = { TextButton(onClick = onLogout) { Text("Logout") } },
-            dismissButton = { TextButton(onClick = cancelLogout) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } }
         )
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
+                    Text(
+                        "PHMS", style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp)
+                    )
+                    Text(
+                        "Personal Health Monitoring System",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 26.dp)
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                    NavigationDrawerItem(
+                        label = { Text("Dashboard") }, selected = true,
+                        onClick = { scope.launch { drawer.close() } },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    DrawerSection("Health tracking")
+                    PendingItem("Vital Signs")
+                    PendingItem("Medication")
+                    PendingItem("Diet")
+                    DrawerSection("Records")
+                    PendingItem("Notes")
+                    PendingItem("Search")
+                    NavigationDrawerItem(
+                        label = { Text("Doctors") }, selected = false,
+                        onClick = { go(onDoctors) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    DrawerSection("Care and alerts")
+                    PendingItem("Monitoring")
+                    PendingItem("Communication")
+                    DrawerSection("Data Maintenance")
+                    NavigationDrawerItem(
+                        label = { Text("Add Medicine Type") }, selected = false,
+                        onClick = { go(onAddMedicineType) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Edit Records") }, selected = false,
+                        onClick = { go(onEditRecords) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Export Data") }, selected = false,
+                        onClick = { go(onExportData) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    NavigationDrawerItem(
+                        label = { Text("Settings") }, selected = false,
+                        onClick = { go(onSettings) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Logout") }, selected = false,
+                        onClick = { scope.launch { drawer.close(); requestLogout() } },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+            }
+        }
     ) {
-        Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Dashboard", style = MaterialTheme.typography.headlineMedium)
-        Text("You’re signed in.")
-        Button(
-            onClick = {
-                onInteraction()
-                onDoctors()
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onInteraction(); scope.launch { drawer.open() } },
+                    modifier = Modifier.semantics { contentDescription = "Open navigation menu" }
+                ) {
+                    Text("☰", style = MaterialTheme.typography.headlineSmall)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("Dashboard", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             }
-        ) { Text("Doctors") }
-        Button(
-            onClick = {
-                onInteraction()
-                onAddMedicineType()
+            AnimatedVisibility(
+                visible = showContent,
+                enter = fadeIn(tween(350)) + slideInVertically(tween(350), initialOffsetY = { it / 8 })
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Welcome to PHMS", style = MaterialTheme.typography.titleLarge)
+                            Text("Manage your records and care contacts from one place.")
+                        }
+                    }
+                    Text("Quick access", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = { onInteraction(); onDoctors() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Doctors")
+                    }
+                    Button(onClick = { onInteraction(); onAddMedicineType() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Add Medicine Type")
+                    }
+                    Button(onClick = { onInteraction(); onEditRecords() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Edit Records")
+                    }
+                    Button(onClick = { onInteraction(); onExportData() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Export Data")
+                    }
+                    Text(
+                        "Other health modules will become available after team integration.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-        ) { Text("Add Medicine Type") }
-        Button(onClick = {
-            onInteraction()
-            onEditRecords()
-        }) { Text("Edit Records") }
-        Button(onClick = {
-            onInteraction()
-            onExportData()
-        }) { Text("Export Data") }
-        Button(onClick = {
-            onInteraction()
-            onDeleteAccount()
-        }) { Text("Delete Account") }
-        Button(onClick = requestLogout) { Text("Logout") }
+        }
     }
+}
+
+@Composable
+private fun DrawerSection(label: String) {
+    Text(
+        label, style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun PendingItem(label: String) {
+    NavigationDrawerItem(
+        label = { Text("$label · Coming soon") },
+        selected = false, enabled = false,
+        onClick = {},
+        modifier = Modifier.padding(horizontal = 12.dp)
+    )
 }

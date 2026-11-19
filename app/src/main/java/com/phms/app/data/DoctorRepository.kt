@@ -51,6 +51,9 @@ internal interface DoctorDao {
         phoneRegion: String?, phoneDialingCode: String?, phoneExtension: String?
     ): Int
 
+    @Query("SELECT * FROM doctors WHERE userId = :userId ORDER BY name COLLATE NOCASE, id")
+    suspend fun listForUser(userId: Long): List<DoctorEntity>
+
     @Query("SELECT * FROM doctors WHERE id = :id AND userId = :userId")
     suspend fun findOwned(id: Long, userId: Long): DoctorEntity?
 

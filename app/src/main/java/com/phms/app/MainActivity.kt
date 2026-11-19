@@ -219,17 +219,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                     when (dashboardPage) {
                                         DashboardPage.Diet -> {
-                                            BackHandler { dashboardPage = DashboardPage.Overview }
-                                            DietScreen(healthStore, userId.toString())
+                                            DietScreen(healthStore, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Notes -> {
-                                            BackHandler { dashboardPage = DashboardPage.Overview }
-                                            NotesScreen(healthStore, userId.toString(), notesAuthor)
+                                            NotesScreen(healthStore, userId.toString(), notesAuthor, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Search -> {
-                                            BackHandler { dashboardPage = DashboardPage.Overview }
                                             val service = remember(userId) { SearchService(healthStore, null) }
-                                            SearchScreen(service, userId.toString())
+                                            SearchScreen(service, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Doctors -> {
                                             val doctors = remember(userId) {

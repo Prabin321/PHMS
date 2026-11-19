@@ -42,11 +42,11 @@ internal class EncryptedBackupCodec {
             "Invalid backup length"
         }
         val input = ByteBuffer.wrap(envelope).order(ByteOrder.BIG_ENDIAN)
-        val magic = ByteArray(MAGIC.size).also(input::get)
+        val magic = ByteArray(MAGIC.size).also { input.get(it) }
         require(magic.contentEquals(MAGIC)) { "Unrecognized backup" }
         require(input.int == VERSION) { "Unsupported backup version" }
         require(input.long == expectedOwnerId) { "Backup belongs to another account" }
-        val nonce = ByteArray(NONCE_SIZE).also(input::get)
+        val nonce = ByteArray(NONCE_SIZE).also { input.get(it) }
         val key = existingKey() ?: throw IllegalStateException("Backup encryption key is unavailable")
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))

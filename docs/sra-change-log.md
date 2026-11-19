@@ -205,3 +205,47 @@ The debug app and Android test APKs built successfully. All 33 JVM tests ran and
 ### Add Medicine Type checkpoint · 2026-11-18
 
 Updated CR-MEDTYPE-001 and the engineering contract with the account-private catalog policy and Medication handoff. Added CR-MEDTYPE-002 for the eight shared engineering demo names. Rechecked the fixed Medication and Data Maintenance diagrams and the advertised remote branches. The debug app and Android test APKs built successfully, and all 33 JVM tests passed. Host SQLite checks used the actual migration and catalog SQL. The one Android navigation test and two Room instrumentation tests for Medicine Type compiled and await device execution. Medication integration and class-model verification remain open.
+
+
+## Implementation follow-up · 2026-11-19 · unverified in Android runtime
+
+### CR-DM-003 · Edit existing doctor and private medicine records
+
+- **Baseline.** SRA §4.9/003, Edit Record. The user selects an existing record, modifies its fields, and can Submit, Cancel or Exit.
+- **Implemented behavior.** Added owner-filtered Room update operations to DoctorDao and MedicineTypeDao and an Edit Records screen on the authenticated dashboard. The current branch supports doctor name/contact editing and account-private medicine-type names. Forms prefill saved values; Cancel/Exit discard the draft; a successful update retains the original primary key. Shared starter types are read-only. No deletion function was added to the editor.
+- **Classification / reason / approval / status.** Scope implementation and owner-isolation implementation choices. User directed. Code committed; Gradle compilation and device verification pending. Other contact record categories remain blocked because their tables are absent.
+- **UML impact / evidence.** No change to the Login state flow, Medication state transitions, or Data Maintenance backup/restore/export/delete branches. A record editor is subordinate to the SRA's Edit Record operation, and no diagram revision is proposed. End-to-end integration with future Medication foreign keys is not yet verified.
+- **Affected tests.** Required: owner-only update, unchanged ID, validation, invalid-input rejection, missing/deleted ID, Cancel, Exit, reload persistence, referenced medicine type. Not executed in this environment.
+- **Proposed SRA wording.** “Edit Record may update a signed-in user’s saved doctor details or user-owned medicine-type display name without replacing its record ID; Cancel and Exit discard pending input. Shared catalog rows cannot be edited by individual users.”
+
+### CR-DM-006 · Scoped PDF/CSV export
+
+- **Baseline.** SRA §4.9/006, Export Data, requires user-selected PDF or CSV output for saving or sharing, success/failure feedback, and an authenticated account.
+- **Implemented behavior.** Added Android CreateDocument export routes, an explicit whitelisted CSV/PDF representation of owner-only account contact fields, doctors, and private medicine types. CSV quotes fields, escapes doubled quotes and uses CRLF records. The PDF uses Android PdfDocument with line wrapping and pagination. No password, verifier, security answer, hash, salt or key field is serialized. The user can share a saved file through the device's Files interface.
+- **Classification / reason / approval / status.** Partial SRA implementation; scope and row schema are engineering decisions, not instructor-approved additions. User directed implementation, runtime verification pending. The remaining PHMS modules are not in this branch, so this is **not complete full-app export**.
+- **UML impact / evidence.** Compatible with Increment 1 §3.10 Export activity at the workflow level; Android document picker implements the file destination. No new flow transition proposed.
+- **Affected tests.** CSV escaping, credential exclusion, owner isolation, empty doctor/type lists, PDF file readability, cancel and write failure, document picker and sharing. Not executed in this environment.
+- **Proposed SRA wording.** “Export a user-owned snapshot in PDF or CSV by explicit whitelist. CSV columns are record_type,record_id,field,value. Exported fields reflect deployed modules only; each newly integrated record type must be covered before full-app export is accepted.”
+
+### CR-DM-007 · Password-confirmed local account deletion
+
+- **Baseline.** SRA §4.9/007 requires a destructive-action warning, current-password recheck, removal of the account and all its records, logout, and preservation of all other accounts.
+- **Implemented behavior.** Added a password-verification path in LoginViewModel and one Room transaction invoking owner-scoped deletion on users. Existing user-owned login logs, doctors, and private medicine types cascade through foreign keys. Shared starter types and other users are not deleted. The UI warns that deletion cannot be undone and that cloud copies are not removed by this local operation. Session ends on successful deletion.
+- **Classification / reason / approval / status.** Partial SRA implementation with an explicit remote-retention limitation. User directed; local schema support coded, device and failure tests pending. Do not claim complete deletion of teammate data tables until they are integrated with user-owned cascade rules; remote deletion policy is unresolved.
+- **UML impact / evidence.** Compatible with Increment 1 §3.10 warning/confirmation and delete→logout workflow. Authentication's separate Login flow remains unchanged.
+- **Affected tests.** Correct/incorrect password, repeated password attempts, wrong user, transaction rollback, other accounts unchanged, Back access after logout, session timeout during deletion, teammate record cascades, remote retention. Not executed.
+- **Proposed SRA wording.** “After rechecking the current password, delete all local rows owned by the authenticated account in a single transaction and terminate the session; deletion of remote backups requires a separately approved retention/removal policy.”
+
+### CR-DM-CLOUD-001 · Encrypted cloud backup and restore dependency
+
+- **Baseline.** SRA §4.9/004–005 requires encrypted cloud backup, verified upload, backup listing, selection, confirmation, and verified restore.
+- **Status / approval.** User previously selected Google Drive private app-data storage and same-installation Android Keystore recovery. The repository currently has no configured Drive OAuth project/client or credentialed provider and lacks other module tables. No mock upload, unverified backup, restore, or last-backup timestamp was added. **Blocked, not implemented**.
+- **UML impact / evidence.** The proposed Drive provider can implement the existing Backup/Restore actions within §3.10. No diagram revision is needed at that abstraction level. Keep key lifecycle and ownership checks inside implementation helpers.
+- **Affected tests.** AES-GCM authenticity/tampering, Android Keystore persistence, Drive upload verification, listing, wrong key, corrupt/wrong-owner backup, transactional restore, cross-account isolation and recovery limits: all pending.
+- **Proposed SRA wording.** “Use a private Google Drive app-data destination; encrypt on device using an installation-bound Android Keystore key. Verify upload before updating last-backup time. Only an installation retaining that key can decrypt. Cloud retention after account deletion requires an explicit team policy.”
+
+### Integration and verification boundary · 2026-11-19
+
+- **Shared schema inventory.** Current Room v7 contains users, login_logs, doctors and medicine_types; there are no integrated emergency_contacts, appointments, medications, dose_events, vitals, diet, notes, or messages. The teammate's unpushed Diet/Notes/Search code has not been merged.
+- **Migration status.** These changes add queries/UI only, so no schema version change was required. Previous explicit migrations 1→7 remain intact. Future tables require separate, nondestructive migrations and appropriate foreign keys.
+- **Verification integrity.** Source files were inspected and branch updates committed through GitHub. The local working tree, Android Gradle toolchain and emulator are not available through this integration. **No new Gradle compile, JVM unit test, Android instrumentation, cloud API test, PDF-on-device test, or UI acceptance test was run.** Changes remain provisional until a local Gradle build and tests pass. Existing tests from earlier work must not be represented as newly executed.

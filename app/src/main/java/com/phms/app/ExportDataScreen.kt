@@ -170,7 +170,7 @@ internal fun ExportDataScreen(
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf"), ::save)
     BackHandler(enabled = !working) { onExit() }
     Column(
-        Modifier.fillMaxWidth().padding(24.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Export Data", style = MaterialTheme.typography.headlineMedium)

@@ -35,13 +35,18 @@ import com.phms.app.data.RegistrationResult
 import com.phms.app.data.DoctorRepository
 import com.phms.app.data.MedicineTypeRepository
 import com.phms.app.data.PhmsDatabase
+import com.phms.app.features.HealthStore
+import com.phms.app.features.DietScreen
+import com.phms.app.features.NotesScreen
+import com.phms.app.features.SearchScreen
+import com.phms.app.features.SearchService
 import com.phms.app.ui.theme.PHMSTheme
 import com.phms.app.ui.theme.PhmsBackdrop
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, Doctors, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings }
+private enum class DashboardPage { Overview, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -204,7 +209,28 @@ class MainActivity : ComponentActivity() {
                                     val userId = checkNotNull(activeUserId)
                                     val sessionStamp = remember(userId) { login.sessionStamp(userId) }
                                     val currentSession = { login.isCurrentSession(sessionStamp) }
+                                    val healthStore = remember(userId) {
+                                        HealthStore(PhmsDatabase.get(applicationContext), userId, currentSession)
+                                    }
+                                    var notesAuthor by remember(userId) { mutableStateOf("") }
+                                    LaunchedEffect(userId) {
+                                        val account = PhmsDatabase.get(applicationContext).userDao().findById(userId)
+                                        notesAuthor = account?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty()
+                                    }
                                     when (dashboardPage) {
+                                        DashboardPage.Diet -> {
+                                            BackHandler { dashboardPage = DashboardPage.Overview }
+                                            DietScreen(healthStore, userId.toString())
+                                        }
+                                        DashboardPage.Notes -> {
+                                            BackHandler { dashboardPage = DashboardPage.Overview }
+                                            NotesScreen(healthStore, userId.toString(), notesAuthor)
+                                        }
+                                        DashboardPage.Search -> {
+                                            BackHandler { dashboardPage = DashboardPage.Overview }
+                                            val service = remember(userId) { SearchService(healthStore, null) }
+                                            SearchScreen(service, userId.toString())
+                                        }
                                         DashboardPage.Doctors -> {
                                             val doctors = remember(userId) {
                                                 DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId, currentSession)
@@ -255,6 +281,9 @@ class MainActivity : ComponentActivity() {
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
+                                            onDiet = { dashboardPage = DashboardPage.Diet },
+                                            onNotes = { dashboardPage = DashboardPage.Notes },
+                                            onSearch = { dashboardPage = DashboardPage.Search },
                                             onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType },
                                             onEditRecords = { dashboardPage = DashboardPage.EditRecords },
                                             onExportData = { dashboardPage = DashboardPage.ExportData },

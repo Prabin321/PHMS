@@ -1,5 +1,6 @@
 package com.phms.app.features
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -14,12 +15,13 @@ private enum class DietTab(val label: String) {
 }
 
 @Composable
-internal fun DietScreen(store: HealthStore, userId: String) {
+internal fun DietScreen(store: HealthStore, userId: String, onExit: () -> Unit) {
     val day = LocalDate.now().toString()
     var tab by remember { mutableStateOf(DietTab.FOOD) }
     var diet by remember { mutableStateOf<DietDay?>(null) }
     var weights by remember { mutableStateOf<List<Weight>>(emptyList()) }
     val task = rememberScreenTask()
+    BackHandler(enabled = !task.busy) { onExit() }
 
     fun reload() = task.run({ store.dietDay(userId, day) to store.weights(userId) }) {
         diet = it.first
@@ -29,6 +31,7 @@ internal fun DietScreen(store: HealthStore, userId: String) {
 
     FeaturePage {
         Heading("Diet")
+        TextButton(onClick = onExit, enabled = !task.busy) { Text("Exit screen") }
         Choice("Tracker", tab, DietTab.entries, { it.label }) { if (!task.busy) tab = it }
         if (task.error.isNotEmpty()) Text(task.error)
         val current = diet

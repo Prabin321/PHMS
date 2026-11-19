@@ -202,16 +202,18 @@ class MainActivity : ComponentActivity() {
                             if (foreground) {
                                 key(activeUserId) {
                                     val userId = checkNotNull(activeUserId)
+                                    val sessionStamp = remember(userId) { login.sessionStamp(userId) }
+                                    val currentSession = { login.isCurrentSession(sessionStamp) }
                                     when (dashboardPage) {
                                         DashboardPage.Doctors -> {
                                             val doctors = remember(userId) {
-                                                DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId)
+                                                DoctorRepository(PhmsDatabase.get(applicationContext).doctorDao(), userId, currentSession)
                                             }
                                             DoctorsScreen(doctors, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.AddMedicineType -> {
                                             val medicineTypes = remember(userId) {
-                                                MedicineTypeRepository(PhmsDatabase.get(applicationContext), userId)
+                                                MedicineTypeRepository(PhmsDatabase.get(applicationContext), userId, currentSession)
                                             }
                                             AddMedicineTypeScreen(
                                                 medicineTypes,
@@ -228,7 +230,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         DashboardPage.ExportData -> ExportDataScreen(
                                             userId = userId,
-                                            isStillSignedIn = { login.currentUserId.value == userId },
+                                            isStillSignedIn = currentSession,
                                             onExit = { dashboardPage = DashboardPage.Overview }
                                         )
                                         DashboardPage.DeleteAccount -> DeleteAccountScreen(
@@ -238,10 +240,10 @@ class MainActivity : ComponentActivity() {
                                         DashboardPage.EditRecords -> {
                                             val database = PhmsDatabase.get(applicationContext)
                                             val doctorRepository = remember(userId) {
-                                                DoctorRepository(database.doctorDao(), userId)
+                                                DoctorRepository(database.doctorDao(), userId, currentSession)
                                             }
                                             val typeRepository = remember(userId) {
-                                                MedicineTypeRepository(database, userId)
+                                                MedicineTypeRepository(database, userId, currentSession)
                                             }
                                             EditRecordsScreen(
                                                 doctorsRepository = doctorRepository,

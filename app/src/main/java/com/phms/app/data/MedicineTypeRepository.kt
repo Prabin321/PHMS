@@ -49,6 +49,12 @@ internal interface MedicineTypeDao {
     """)
     suspend fun hasAvailableName(userId: Long, normalizedName: String): Boolean
 
+    @Query("DELETE FROM medicine_types WHERE userId = :userId")
+    suspend fun deleteOwned(userId: Long): Int
+
+    @Query("SELECT * FROM medicine_types WHERE userId = :userId ORDER BY normalizedName, id")
+    suspend fun listOwnedEntities(userId: Long): List<MedicineTypeEntity>
+
     @Query("SELECT id, name FROM medicine_types WHERE userId = :userId ORDER BY normalizedName, id")
     suspend fun listOwned(userId: Long): List<MedicineTypeOption>
 

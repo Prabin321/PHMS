@@ -1,0 +1,186 @@
+package com.phms.app
+
+import android.content.Context
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.phms.app.data.PhmsDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// DM-006: intentionally whitelist exportable fields; never serialize a UserEntity.
+internal data class ExportRow(val kind: String, val id: String, val field: String, val value: String)
+
+internal object SafeExport {
+    fun csv(rows: List<ExportRow>): String = buildString {
+        append("record_type,record_id,field,value\r\n")
+        for (row in rows) {
+            append(listOf(row.kind, row.id, row.field, row.value).joinToString(",") { field ->
+                "\"" + field.replace("\"", "\"\"") + "\""
+            })
+            append("\r\n")
+        }
+    }
+
+    suspend fun snapshot(db: PhmsDatabase, userId: Long): List<ExportRow> {
+        val user = db.userDao().findById(userId) ?: error("Account no longer exists")
+        val doctors = db.doctorDao().observeForUser(userId).first()
+        val medicineTypes = db.medicineTypeDao().observeOwned(userId).first()
+        return buildList {
+            add(ExportRow("account", userId.toString(), "first_name", user.firstName))
+            add(ExportRow("account", userId.toString(), "last_name", user.lastName))
+            add(ExportRow("account", userId.toString(), "user_id", user.loginId))
+            add(ExportRow("account", userId.toString(), "email", user.email))
+            add(ExportRow("account", userId.toString(), "phone", user.phoneText))
+            doctors.forEach { doctor ->
+                val id = doctor.id.toString()
+                add(ExportRow("doctor", id, "name", doctor.name))
+                add(ExportRow("doctor", id, "specialty", doctor.specialty.orEmpty()))
+                add(ExportRow("doctor", id, "phone", doctor.phone.orEmpty()))
+                add(ExportRow("doctor", id, "phone_region", doctor.phoneRegion.orEmpty()))
+                add(ExportRow("doctor", id, "email", doctor.email.orEmpty()))
+            }
+            medicineTypes.forEach { type ->
+                add(ExportRow("medicine_type", type.id.toString(), "name", type.name))
+            }
+        }
+    }
+
+    fun pdf(context: Context, uri: Uri, rows: List<ExportRow>) {
+        val document = PdfDocument()
+        try {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f; color = android.graphics.Color.BLACK }
+            val width = 595
+            val height = 842
+            var pageNo = 0
+            var page: PdfDocument.Page? = null
+            var y = 0f
+            fun nextPage() {
+                page?.let(document::finishPage)
+                pageNo++
+                page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageNo).create())
+                y = 48f
+                page!!.canvas.drawText("PHMS - Personal Data Export", 40f, y, paint)
+                y += 30f
+            }
+            nextPage()
+            if (rows.isEmpty()) {
+                page!!.canvas.drawText("No records available", 40f, y, paint)
+            } else for (row in rows) {
+                val line = "${row.kind} #${row.id} / ${row.field}: ${row.value}"
+                // Wrap by measured rendered width, not by number of characters.
+                val pieces = mutableListOf<String>()
+                var remaining = line.replace("\n", " ").replace("\r", " ")
+                while (remaining.isNotEmpty()) {
+                    val count = paint.breakText(remaining, true, width - 80f, null).coerceAtLeast(1)
+                    pieces.add(remaining.take(count))
+                    remaining = remaining.drop(count)
+                }
+                for (piece in pieces) {
+                    if (y >= height - 45f) nextPage()
+                    page!!.canvas.drawText(piece, 40f, y, paint)
+                    y += 18f
+                }
+            }
+            page?.let(document::finishPage)
+            context.contentResolver.openOutputStream(uri, "w")?.use(document::writeTo)
+                ?: error("Could not open destination")
+        } finally {
+            document.close()
+        }
+    }
+}
+
+@Composable
+internal fun ExportDataScreen(
+    userId: Long,
+    isStillSignedIn: () -> Boolean,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var desiredFormat by remember { mutableStateOf("csv") }
+
+    fun save(uri: Uri?) {
+        if (uri == null) {
+            message = "Export canceled. No records changed."
+            return
+        }
+        if (!isStillSignedIn()) {
+            message = "Session ended; sign in to export."
+            return
+        }
+        working = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val rows = SafeExport.snapshot(PhmsDatabase.get(context), userId)
+                    if (!isStillSignedIn()) error("Session changed")
+                    if (desiredFormat == "csv") {
+                        context.contentResolver.openOutputStream(uri, "w")?.use {
+                            it.write(SafeExport.csv(rows).toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open destination")
+                    } else {
+                        SafeExport.pdf(context, uri, rows)
+                    }
+                }
+                message = "Export saved successfully. You can share the file from your device's Files app."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = "Export failed. Please try again."
+            } finally {
+                working = false
+            }
+        }
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), ::save)
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf"), ::save)
+    BackHandler(enabled = !working) { onExit() }
+    Column(
+        Modifier.fillMaxWidth().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("Export Data", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Export includes account contact information, saved doctors, and private medicine types. " +
+                "Missing teammate modules are not included. Credentials, hashes, security answers, and keys are excluded."
+        )
+        Button(
+            enabled = !working, modifier = Modifier.fillMaxWidth(),
+            onClick = { desiredFormat = "csv"; csvLauncher.launch("phms-export.csv") }
+        ) { Text("Save CSV") }
+        Button(
+            enabled = !working, modifier = Modifier.fillMaxWidth(),
+            onClick = { desiredFormat = "pdf"; pdfLauncher.launch("phms-export.pdf") }
+        ) { Text("Save PDF") }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        TextButton(onClick = onExit, enabled = !working) { Text("Exit screen") }
+    }
+}

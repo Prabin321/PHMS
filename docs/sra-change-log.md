@@ -304,3 +304,14 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **UML impact/evidence.** Presentation-only styling underneath existing destinations. No modeled states, transitions, activities, record relationships, or SRA requirements were changed. Original SRA/UML PDFs remain unchanged.
 - **Affected tests.** Regression-test all pages (Welcome, Registration, Login, Recovery, Dashboard, Doctors, Add Medicine Type, Edit Records, Export, Settings, Delete Account), dark/light mode, small screen, large font, scrolling, keyboard insets, accessibility, Dashboard actions, Back and session expiry.
 - **Suggested eventual SRA wording.** “Provide consistent readable visual styling on all screens with accessible controls and coherent light/dark themes; visual decoration must not alter the specified workflows.”
+
+
+### CR-UI-002 · 2026-11-19 · Consistent colored cards, panels and spacing
+
+- **Baseline.** SRA §4.1 and §4.9 mandate forms, validation and actions but do not prescribe component padding, color, shape or surface elevation. Increment 1 UML is fixed.
+- **User request.** Give boxes/cards appropriate nonwhite colors, attractive borders, sensible internal padding and uniform spacing throughout PHMS rather than decorating Dashboard alone.
+- **Implementation.** Standardized Material 3 corner radii through PHMSTheme. Added a reusable phmsContentPanel() modifier using theme-aware tinted surfaces, soft outlines and 24dp corners. Applied page gutters and internal 20dp padding to Login, Registration, Recovery, Add Medicine Type, Edit Records, Export Data, Delete Account, and Settings; updated the Doctors header, Add Doctor form and saved contact cards. Dashboard quick-access cards now use distinct primary/secondary/tertiary theme-container hues. Settings uses a distinct privacy surface and high-visibility destructive-action button. All changes use existing Compose components and colors; no navigation, authentication, record data or SRA workflow changes.
+- **Classification, approval and status.** Requested UI presentation refinement; code committed, Android compilation and user visual acceptance pending. Original SRA/UML unchanged and no instructor approval implied.
+- **UML impact.** None at the provided activity/class/sequence abstraction level; these are presentational containers only.
+- **Affected tests.** Check every screen in light/dark mode, small screens and landscape, 200% font scaling, scrolling and IME, form-error contrast, card hit targets, buttons and Back/Cancel behavior, along with all previously required tests. No test execution claimed.
+- **Proposed SRA wording.** “Use consistent accessible theme colors, rounded panels with sufficient internal spacing, and clear hierarchy for form and record content without modifying required user flows.”

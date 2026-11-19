@@ -279,11 +279,17 @@ private fun DashboardActionCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val tileColor = when (title) {
+        "Doctors" -> MaterialTheme.colorScheme.primaryContainer
+        "Medicine Types" -> MaterialTheme.colorScheme.secondaryContainer
+        "Edit Records" -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.surface
+    }
     Card(
         modifier = modifier.heightIn(min = 150.dp),
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.93f)),
+        colors = CardDefaults.cardColors(containerColor = tileColor.copy(alpha = 0.94f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(

@@ -46,6 +46,33 @@ class ImportedFeatureTest {
         }
     }
 
+    @Test
+    fun calorieWarningAndNoteEditingPersistWithoutReplacingIdentifiers() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, PhmsDatabase::class.java)
+            .allowMainThreadQueries().addCallback(PhmsDatabase.MEDICINE_TYPE_SEED).build()
+        try {
+            val owner = (UserRepository(database.userDao()).register(input("FoodUserC")) as RegistrationResult.Success).accountId
+            val user = owner.toString()
+            val store = HealthStore(database, owner) { true }
+            store.savePlan(user, "2026-11-19", "Test plan", 2000, 1900L, 0)
+            val snack = Food("TestSnack", 101, "Test", "2026-11-19")
+            assertEquals(2001L, store.addFood(user, snack, false))
+            assertTrue(store.foods(user).isEmpty())
+            assertEquals(null, store.addFood(user, snack, true))
+            assertEquals(2001L, store.dietDay(user, "2026-11-19").intake)
+            store.saveNote(user, HealthNote(title = "Original", message = "Before", author = "Demo"))
+            val note = store.notes(user).single()
+            store.saveNote(user, note.copy(message = "After"))
+            assertEquals(note.id, store.notes(user).single().id)
+            assertEquals("After", store.notes(user).single().message)
+            store.deleteNote(user, note.id)
+            assertTrue(store.notes(user).isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
     private fun input(value: String) = RegistrationInput(
         "Demo", "User", value, "$value@example.test",
         "US", "+1", "202-555-0101", "Health1!", "What is your birth city?", "Cedar"

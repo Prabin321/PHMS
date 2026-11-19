@@ -27,7 +27,8 @@ internal fun AuthenticatedScreen(
     onDoctors: () -> Unit,
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
-    onDeleteAccount: () -> Unit
+    onDeleteAccount: () -> Unit,
+    onExportData: () -> Unit
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     val requestLogout: () -> Unit = {
@@ -71,6 +72,10 @@ internal fun AuthenticatedScreen(
             onInteraction()
             onEditRecords()
         }) { Text("Edit Records") }
+        Button(onClick = {
+            onInteraction()
+            onExportData()
+        }) { Text("Export Data") }
         Button(onClick = {
             onInteraction()
             onDeleteAccount()

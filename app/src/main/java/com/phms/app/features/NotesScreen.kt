@@ -1,5 +1,6 @@
 package com.phms.app.features
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -10,17 +11,21 @@ import androidx.compose.runtime.*
 import java.time.LocalDate
 
 @Composable
-internal fun NotesScreen(store: HealthStore, userId: String, author: String) {
+internal fun NotesScreen(store: HealthStore, userId: String, author: String, onExit: () -> Unit) {
     var notes by remember { mutableStateOf<List<HealthNote>>(emptyList()) }
     var editor by remember { mutableStateOf<HealthNote?>(null) }
     var deleting by remember { mutableStateOf<HealthNote?>(null) }
     var query by remember { mutableStateOf("") }
     val task = rememberScreenTask()
+    BackHandler(enabled = !task.busy) {
+        if (editor != null) editor = null else onExit()
+    }
     fun reload() = task.run({ store.notes(userId) }) { notes = it }
     LaunchedEffect(userId) { reload() }
 
     FeaturePage {
         Heading("Notes")
+        TextButton(onClick = onExit, enabled = !task.busy) { Text("Exit screen") }
         if (task.error.isNotEmpty()) {
             Text(task.error)
             TextButton(onClick = { reload() }, enabled = !task.busy) { Text("Reload notes") }
@@ -128,7 +133,7 @@ private fun NoteEditor(
         )
     }
     if (error.isNotEmpty()) Text(error)
-    FormButtons("Save note", busy, {
+    FormButtons("Submit", busy, {
         val values = details.mapValues { it.value.trim() }
         error = when {
             title.isBlank() || (type == NoteType.GENERAL && message.isBlank()) -> "Enter a title and the required note information."

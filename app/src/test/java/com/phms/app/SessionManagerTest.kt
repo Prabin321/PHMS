@@ -58,6 +58,28 @@ class SessionManagerTest {
     }
 
     @Test
+    fun staleSessionStampCannotWriteAfterLogoutOrSameUserRelogin() {
+        session.login(7)
+        val old = session.stampFor(7L)
+        assertTrue(session.isCurrent(old))
+        session.logout()
+        assertFalse(session.isCurrent(old))
+        session.login(7)
+        assertFalse(session.isCurrent(old))
+        assertTrue(session.isCurrent(session.stampFor(7L)))
+    }
+
+    @Test
+    fun sessionStampExpiresWithoutExplicitLogoutAndRejectsOtherAccount() {
+        session.login(7)
+        val old = session.stampFor(7L)
+        assertNull(session.stampFor(12L))
+        now += 600_000L
+        assertFalse(session.isCurrent(old))
+        assertNull(session.stampFor(7L))
+    }
+
+    @Test
     fun newProcessStartsWithoutAnAuthenticatedOwner() {
         session.login(7)
         val restarted = SessionManager { now }

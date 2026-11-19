@@ -39,7 +39,7 @@ import com.phms.app.ui.theme.PHMSTheme
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, Doctors, AddMedicineType, EditRecords, DeleteAccount, ExportData }
+private enum class DashboardPage { Overview, Doctors, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -215,6 +215,14 @@ class MainActivity : ComponentActivity() {
                                                 onExit = { dashboardPage = DashboardPage.Overview }
                                             )
                                         }
+                                        DashboardPage.Settings -> SettingsScreen(
+                                            onExport = { dashboardPage = DashboardPage.ExportData },
+                                            onDeleteAccount = {
+                                                login.clearDeleteResult()
+                                                dashboardPage = DashboardPage.DeleteAccount
+                                            },
+                                            onExit = { dashboardPage = DashboardPage.Overview }
+                                        )
                                         DashboardPage.ExportData -> ExportDataScreen(
                                             userId = userId,
                                             isStillSignedIn = { login.currentUserId.value == userId },
@@ -244,8 +252,8 @@ class MainActivity : ComponentActivity() {
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType },
                                             onEditRecords = { dashboardPage = DashboardPage.EditRecords },
-                                            onDeleteAccount = { login.clearDeleteResult(); dashboardPage = DashboardPage.DeleteAccount },
-                                            onExportData = { dashboardPage = DashboardPage.ExportData }
+                                            onExportData = { dashboardPage = DashboardPage.ExportData },
+                                            onSettings = { dashboardPage = DashboardPage.Settings }
                                         )
                                     }
                                 }

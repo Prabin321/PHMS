@@ -49,6 +49,9 @@ internal interface MedicineTypeDao {
     """)
     suspend fun hasAvailableName(userId: Long, normalizedName: String): Boolean
 
+    @Query("SELECT id, name FROM medicine_types WHERE userId = :userId ORDER BY normalizedName, id")
+    fun observeOwned(userId: Long): Flow<List<MedicineTypeOption>>
+
     @Query("SELECT * FROM medicine_types WHERE id = :id AND userId = :userId")
     suspend fun findOwned(id: Long, userId: Long): MedicineTypeEntity?
 
@@ -72,6 +75,7 @@ internal class MedicineTypeRepository(private val database: PhmsDatabase, privat
     private val dao = database.medicineTypeDao()
 
     fun observeAvailable(): Flow<List<MedicineTypeOption>> = dao.observeAvailable(userId)
+    fun observeOwned(): Flow<List<MedicineTypeOption>> = dao.observeOwned(userId)
 
     suspend fun findOwned(id: Long): MedicineTypeEntity? = dao.findOwned(id, userId)
 

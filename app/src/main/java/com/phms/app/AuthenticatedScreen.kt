@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +71,16 @@ internal fun AuthenticatedScreen(
     var confirmLogout by remember { mutableStateOf(false) }
     var showContent by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { showContent = true }
+    val menuOpen = drawer.targetValue == DrawerValue.Open
+    val menuRotation by animateFloatAsState(
+        targetValue = if (menuOpen) 90f else 0f,
+        animationSpec = tween(220), label = "Menu icon rotation"
+    )
+    val menuTint by animateColorAsState(
+        targetValue = if (menuOpen) MaterialTheme.colorScheme.secondary
+        else MaterialTheme.colorScheme.primary,
+        animationSpec = tween(220), label = "Menu icon tint"
+    )
 
     fun go(action: () -> Unit) {
         onInteraction()
@@ -97,12 +110,31 @@ internal fun AuthenticatedScreen(
         drawerState = drawer,
         drawerContent = {
             ModalDrawerSheet {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
-                    Text(
-                        "PHMS", style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp)
-                    )
+                Column(
+                    Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.54f),
+                                    MaterialTheme.colorScheme.surface,
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.46f)
+                                )
+                            )
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 18.dp)
+                ) {
+                    AnimatedVisibility(
+                        visible = menuOpen,
+                        enter = fadeIn(tween(250)) +
+                            slideInVertically(tween(260), initialOffsetY = { -it / 5 })
+                    ) {
+                        Text(
+                            "PHMS", style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp)
+                        )
+                    }
                     Text(
                         "Personal Health Monitoring System",
                         style = MaterialTheme.typography.bodySmall,
@@ -168,7 +200,12 @@ internal fun AuthenticatedScreen(
                     onClick = { onInteraction(); scope.launch { drawer.open() } },
                     modifier = Modifier.semantics { contentDescription = "Open navigation menu" }
                 ) {
-                    Text("☰", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "☰",
+                        color = menuTint,
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.graphicsLayer { rotationZ = menuRotation }
+                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 Text("Dashboard", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -179,7 +216,7 @@ internal fun AuthenticatedScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().phmsHoverLift(),
                         shape = RoundedCornerShape(28.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
@@ -286,7 +323,7 @@ private fun DashboardActionCard(
         else -> MaterialTheme.colorScheme.surface
     }
     Card(
-        modifier = modifier.heightIn(min = 150.dp),
+        modifier = modifier.heightIn(min = 150.dp).phmsHoverLift(),
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = tileColor.copy(alpha = 0.94f)),

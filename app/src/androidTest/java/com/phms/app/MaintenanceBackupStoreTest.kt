@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,9 +29,6 @@ class MaintenanceBackupStoreTest {
             .addCallback(PhmsDatabase.MEDICINE_TYPE_SEED).build()
         try {
             val users = UserRepository(db.userDao())
-            fun register(name: String): Long {
-                error("Call register suspend lambda instead")
-            }
             val owner = (users.register(input("OwnerBak01")) as RegistrationResult.Success).accountId
             val other = (users.register(input("OtherBak01")) as RegistrationResult.Success).accountId
             val ownerDoctors = DoctorRepository(db.doctorDao(), owner)

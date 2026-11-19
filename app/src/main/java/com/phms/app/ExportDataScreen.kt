@@ -192,6 +192,24 @@ internal fun ExportDataScreen(
                 enabled = !working && isStillSignedIn(),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
+                    val open = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, if (format == "csv") "text/csv" else "application/pdf")
+                        clipData = ClipData.newUri(context.contentResolver, "PHMS export", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        context.startActivity(open)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        message = "No compatible viewer installed. Use Share saved export."
+                    } catch (_: SecurityException) {
+                        message = "The viewer could not access the file. Try Share saved export."
+                    }
+                }
+            ) { Text("Open saved export") }
+            Button(
+                enabled = !working && isStillSignedIn(),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = if (format == "csv") "text/csv" else "application/pdf"
                         putExtra(Intent.EXTRA_STREAM, uri)

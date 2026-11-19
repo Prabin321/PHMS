@@ -107,7 +107,7 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
                             session.remainingIdleMillis() == 0L ||
                             fresh == null ||
                             !fresh.passwordHash.contentEquals(account!!.passwordHash) ||
-                            !fresh.passwordSalt.contentEquals(account.passwordSalt)
+                            !fresh.passwordSalt.contentEquals(account!!.passwordSalt)
                         ) {
                             false
                         } else {

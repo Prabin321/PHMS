@@ -249,3 +249,10 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **Shared schema inventory.** Current Room v7 contains users, login_logs, doctors and medicine_types; there are no integrated emergency_contacts, appointments, medications, dose_events, vitals, diet, notes, or messages. The teammate's unpushed Diet/Notes/Search code has not been merged.
 - **Migration status.** These changes add queries/UI only, so no schema version change was required. Previous explicit migrations 1→7 remain intact. Future tables require separate, nondestructive migrations and appropriate foreign keys.
 - **Verification integrity.** Source files were inspected and branch updates committed through GitHub. The local working tree, Android Gradle toolchain and emulator are not available through this integration. **No new Gradle compile, JVM unit test, Android instrumentation, cloud API test, PDF-on-device test, or UI acceptance test was run.** Changes remain provisional until a local Gradle build and tests pass. Existing tests from earlier work must not be represented as newly executed.
+
+
+### CR-DM-006 addendum · Android sharing and consistent snapshot
+
+- **Implemented change.** After a successful SAF CreateDocument save, the screen offers an ACTION_SEND sharesheet with URI read access. Export rows for deployed modules are gathered inside one Room transaction to avoid inconsistent cross-table reads. Export scope remains incomplete until all modules exist.
+- **Classification and status.** Refinement of SRA §4.9/006 within the existing Export activity; user-directed, code committed, not yet device-verified.
+- **UML and tests.** No new modeled flow states; verify picker cancellation, sharesheet read grants, scope isolation, record consistency, and data redaction on an emulator. No new tests executed.

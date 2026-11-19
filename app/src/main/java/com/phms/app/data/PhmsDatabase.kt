@@ -118,8 +118,12 @@ internal interface LoginLogDao {
 }
 
 @Database(
-    entities = [UserEntity::class, LoginLogEntity::class, DoctorEntity::class, MedicineTypeEntity::class],
-    version = 7,
+    entities = [
+        UserEntity::class, LoginLogEntity::class, DoctorEntity::class, MedicineTypeEntity::class,
+        FoodEntity::class, DailyPlanEntity::class, WeightEntity::class,
+        NoteEntity::class, NoteDetailsEntity::class
+    ],
+    version = 8,
     exportSchema = true
 )
 internal abstract class PhmsDatabase : RoomDatabase() {
@@ -127,6 +131,7 @@ internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun loginLogDao(): LoginLogDao
     abstract fun doctorDao(): DoctorDao
     abstract fun medicineTypeDao(): MedicineTypeDao
+    abstract fun healthRecordsDao(): HealthRecordsDao
 
     companion object {
         const val NAME = "phms.db"
@@ -202,6 +207,52 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS food (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL,
+                        calories INTEGER NOT NULL, dietType TEXT NOT NULL,
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_food_userId ON food(userId)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS daily_plan (
+                        userId INTEGER NOT NULL, day TEXT NOT NULL, name TEXT NOT NULL,
+                        target INTEGER, adjustment INTEGER NOT NULL, burned INTEGER NOT NULL,
+                        PRIMARY KEY(userId, day),
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS weight (
+                        userId INTEGER NOT NULL, day TEXT NOT NULL, kilograms REAL NOT NULL,
+                        PRIMARY KEY(userId, day),
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS notes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        userId INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+                        message TEXT NOT NULL, priority INTEGER NOT NULL,
+                        author TEXT NOT NULL, day TEXT NOT NULL,
+                        FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_userId ON notes(userId)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS note_details (
+                        noteId INTEGER NOT NULL, fields TEXT NOT NULL, favorite INTEGER NOT NULL,
+                        PRIMARY KEY(noteId),
+                        FOREIGN KEY(noteId) REFERENCES notes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+            }
+        }
+
         val MEDICINE_TYPE_SEED = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) = seedMedicineTypes(db)
         }
@@ -229,7 +280,8 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 PhmsDatabase::class.java,
                 NAME
             ).addMigrations(
-                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+                MIGRATION_7_8
             ).addCallback(MEDICINE_TYPE_SEED).build().also { instance = it }
         }
     }

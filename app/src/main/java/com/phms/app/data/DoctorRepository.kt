@@ -43,6 +43,17 @@ internal interface DoctorDao {
     @Insert
     suspend fun insert(doctor: DoctorEntity)
 
+    @Query("""UPDATE doctors SET name = :name, phone = :phone, email = :email,
+        phoneRegion = :phoneRegion, phoneDialingCode = :phoneDialingCode,
+        phoneExtension = :phoneExtension WHERE id = :id AND userId = :userId""")
+    suspend fun updateOwned(
+        id: Long, userId: Long, name: String, phone: String?, email: String?,
+        phoneRegion: String?, phoneDialingCode: String?, phoneExtension: String?
+    ): Int
+
+    @Query("SELECT * FROM doctors WHERE id = :id AND userId = :userId")
+    suspend fun findOwned(id: Long, userId: Long): DoctorEntity?
+
     @Query("SELECT * FROM doctors WHERE userId = :userId ORDER BY name COLLATE NOCASE, id")
     fun observeForUser(userId: Long): Flow<List<DoctorEntity>>
 }
@@ -71,6 +82,24 @@ internal object DoctorValidation {
 
 internal class DoctorRepository(private val dao: DoctorDao, private val userId: Long) {
     fun observeDoctors(): Flow<List<DoctorEntity>> = dao.observeForUser(userId)
+
+    suspend fun edit(id: Long, name: String, phone: String, email: String, phoneRegion: String): Boolean {
+        require(
+            DoctorValidation.nameError(name) == null &&
+                DoctorValidation.contactError(phone, email) == null &&
+                DoctorValidation.emailError(email) == null
+        )
+        val number = if (phone.isBlank()) null else requireNotNull(validatedPhoneNumber(phone, phoneRegion))
+        val region = phoneRegion.takeIf { number != null }
+        return dao.updateOwned(
+            id = id, userId = userId, name = name.trim(),
+            phone = number?.e164, email = email.trim().ifEmpty { null },
+            phoneRegion = region, phoneDialingCode = region?.let(::phoneDialingCodeForRegion),
+            phoneExtension = number?.extension
+        ) == 1
+    }
+
+    suspend fun findOwned(id: Long): DoctorEntity? = dao.findOwned(id, userId)
 
     suspend fun add(name: String, phone: String, email: String, phoneRegion: String) {
         require(

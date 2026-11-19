@@ -1,6 +1,8 @@
 package com.phms.app.features
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import java.time.LocalDate
@@ -60,15 +62,17 @@ internal class SearchService(private val store: HealthStore, private val team: T
 }
 
 @Composable
-internal fun SearchScreen(service: SearchService, userId: String) {
+internal fun SearchScreen(service: SearchService, userId: String, onExit: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(SearchCategory.DIET) }
     var results by remember { mutableStateOf<List<SearchResult>?>(null) }
     var searched by remember { mutableStateOf(false) }
     val task = rememberScreenTask()
+    BackHandler(enabled = !task.busy) { onExit() }
 
     FeaturePage {
         Heading("Search")
+        TextButton(onClick = onExit, enabled = !task.busy) { Text("Exit screen") }
         Choice("Category", category, SearchCategory.entries, { it.label }) {
             if (!task.busy) {
                 category = it
@@ -94,6 +98,7 @@ internal fun SearchScreen(service: SearchService, userId: String) {
             }
         }, {
             query = ""
+            results = null
             searched = false
         })
         if (task.error.isNotEmpty()) Text(task.error)

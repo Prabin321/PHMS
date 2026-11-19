@@ -49,6 +49,9 @@ internal interface MedicineTypeDao {
     """)
     suspend fun hasAvailableName(userId: Long, normalizedName: String): Boolean
 
+    @Query("SELECT EXISTS(SELECT 1 FROM medicine_types WHERE userId IS NULL AND normalizedName = :normalizedName)")
+    suspend fun hasSharedName(normalizedName: String): Boolean
+
     @Query("DELETE FROM medicine_types WHERE userId = :userId")
     suspend fun deleteOwned(userId: Long): Int
 

@@ -339,3 +339,10 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **UML impact.** Existing Diet activity, Notes class and Search sequence intents remain unchanged; the Room persistence adapter, explicit Exit actions and provider contracts are subordinate implementation decisions, not revisions of the diagrams.
 - **Affected tests.** ImportedFeatureTest added for Diet/Notes/Search owner isolation, record persistence, keyword match, no matches and unavailable medication history. Still required: food warning Yes/No boundary, calorie and weight history, note fields and delete confirmation, all module migration paths, account deletion cascades, export correctness, login/logout gating, last/next date and medication-provider integrations, and full device acceptance. No new test executions are claimed.
 - **Proposed eventual SRA clarification.** Specify supported note rating and priority scales, permitted diet types, article recommendation rules, calorie-limit configuration, and the source of appointment and dose-history records without changing the required UML workflows.
+
+
+### CR-TEAM-DNS-002 · SRA alignment follow-up (2026-11-19)
+
+- **Change.** Reintroduced an explicitly labeled Recommended Articles section for SRA §4.5/004; it recommends from the user's *already saved* health articles ordered by recorded written date. The screen discloses this rule and does not imply internet retrieval, external clinical endorsement, or a specification-defined algorithm.
+- **Reason / classification.** Presentation clarification needed to satisfy the SRA's ability to view recommendations while avoiding invented external medical sources. The recommendation-ranking policy is an unapproved engineering interpretation, pending team/instructor confirmation.
+- **Tests and UML.** Added ImportedFeatureTest cases for Diet calorie warning and Yes confirmation, notes editing stable IDs and confirmed repository deletion, plus owner-scoped search/no match tests. Instrumentation not yet executed; original UML unchanged.

@@ -8,12 +8,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
+import com.phms.app.security.CredentialHash
+import com.phms.app.security.PasswordHasher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.RoomLoginStore
 import com.phms.app.session.SessionManager
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+internal enum class DeleteAccountResult { Deleted, WrongPassword, Unavailable }
 
 internal class LoginViewModel(application: Application) : AndroidViewModel(application) {
     // Activity recreation reuses the ViewModel. The process owns the operation counters and session.
@@ -64,6 +71,67 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
                 }
             } finally {
                 loading = false
+            }
+        }
+    }
+
+    var deletingAccount by mutableStateOf(false)
+        private set
+    var deleteAccountResult by mutableStateOf<DeleteAccountResult?>(null)
+        private set
+
+    fun clearDeleteResult() {
+        if (!deletingAccount) deleteAccountResult = null
+    }
+
+    // DM-007: verify the password before any write and delete the owner under one Room transaction.
+    fun deleteAccount(password: String) {
+        if (deletingAccount || password.isEmpty()) return
+        val expectedUserId = currentUserId.value ?: return
+        deletingAccount = true
+        deleteAccountResult = null
+        viewModelScope.launch {
+            try {
+                val database = PhmsDatabase.get(getApplication())
+                val account = database.userDao().findById(expectedUserId)
+                val matches = if (account == null) false else withContext(Dispatchers.Default) {
+                    PasswordHasher.verify(password, CredentialHash(account.passwordHash, account.passwordSalt))
+                }
+                if (!matches) {
+                    deleteAccountResult = if (account != null) DeleteAccountResult.WrongPassword
+                        else DeleteAccountResult.Unavailable
+                } else {
+                    val deleted = database.withTransaction {
+                        val fresh = database.userDao().findById(expectedUserId)
+                        if (session.currentUserId.value != expectedUserId ||
+                            session.remainingIdleMillis() == 0L ||
+                            fresh == null ||
+                            !fresh.passwordHash.contentEquals(account!!.passwordHash) ||
+                            !fresh.passwordSalt.contentEquals(account.passwordSalt)
+                        ) {
+                            false
+                        } else {
+                            database.userDao().deleteById(expectedUserId) == 1
+                        }
+                    }
+                    if (deleted) {
+                        session.logout()
+                        result = null
+                        deleteAccountResult = DeleteAccountResult.Deleted
+                    } else {
+                        deleteAccountResult = DeleteAccountResult.Unavailable
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SQLiteException) {
+                deleteAccountResult = DeleteAccountResult.Unavailable
+            } catch (_: GeneralSecurityException) {
+                deleteAccountResult = DeleteAccountResult.Unavailable
+            } catch (_: IllegalStateException) {
+                deleteAccountResult = DeleteAccountResult.Unavailable
+            } finally {
+                deletingAccount = false
             }
         }
     }

@@ -127,6 +127,8 @@ internal fun EditRecordsScreen(
                                 throw cancelled
                             } catch (_: SQLiteException) {
                                 notice = "Operation failed, please try again"
+                            } catch (_: IllegalStateException) {
+                                notice = "Your session ended. Sign in again."
                             } finally {
                                 saving = false
                             }
@@ -160,6 +162,8 @@ internal fun EditRecordsScreen(
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
+                        } catch (_: IllegalStateException) {
+                            notice = "Your session ended. Sign in again."
                         } finally {
                             saving = false
                         }

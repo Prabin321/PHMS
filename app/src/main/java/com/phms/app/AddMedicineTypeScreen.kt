@@ -58,6 +58,8 @@ internal fun AddMedicineTypeScreen(repository: MedicineTypeRepository, onExit: (
                 val outcome = repository.add(submittedName)
                 if (outcome == MedicineTypeSaveResult.Added) name = ""
                 result = outcome
+            } catch (_: IllegalStateException) {
+                result = MedicineTypeSaveResult.Unavailable
             } finally {
                 saving = false
             }

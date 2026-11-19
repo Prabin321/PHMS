@@ -27,9 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.phms.app.data.PhmsDatabase
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,11 +47,11 @@ internal object SafeExport {
         }
     }
 
-    suspend fun snapshot(db: PhmsDatabase, userId: Long): List<ExportRow> {
+    suspend fun snapshot(db: PhmsDatabase, userId: Long): List<ExportRow> = db.withTransaction {
         val user = db.userDao().findById(userId) ?: error("Account no longer exists")
-        val doctors = db.doctorDao().observeForUser(userId).first()
-        val medicineTypes = db.medicineTypeDao().observeOwned(userId).first()
-        return buildList {
+        val doctors = db.doctorDao().listForUser(userId)
+        val medicineTypes = db.medicineTypeDao().listOwned(userId)
+        buildList {
             add(ExportRow("account", userId.toString(), "first_name", user.firstName))
             add(ExportRow("account", userId.toString(), "last_name", user.lastName))
             add(ExportRow("account", userId.toString(), "user_id", user.loginId))

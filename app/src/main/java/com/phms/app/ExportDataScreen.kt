@@ -37,11 +37,18 @@ import kotlinx.coroutines.withContext
 internal data class ExportRow(val kind: String, val id: String, val field: String, val value: String)
 
 internal object SafeExport {
+    // Spreadsheet programs may interpret user text beginning with =, +, -, @,
+    // or control whitespace as a formula. Prefix those cells with an apostrophe.
+    private fun safeCsvCell(value: String): String {
+        val first = value.firstOrNull()
+        return if (first in listOf('=', '+', '-', '@', '\t', '\r', '\n')) "'$value" else value
+    }
+
     fun csv(rows: List<ExportRow>): String = buildString {
         append("record_type,record_id,field,value\r\n")
         for (row in rows) {
             append(listOf(row.kind, row.id, row.field, row.value).joinToString(",") { field ->
-                "\"" + field.replace("\"", "\"\"") + "\""
+                "\"" + safeCsvCell(field).replace("\"", "\"\"") + "\""
             })
             append("\r\n")
         }

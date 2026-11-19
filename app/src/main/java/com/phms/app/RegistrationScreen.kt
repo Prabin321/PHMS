@@ -113,7 +113,9 @@ internal fun RegistrationScreen(
     Column(
         modifier = Modifier
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(horizontal = 14.dp, vertical = 16.dp)
+            .phmsContentPanel()
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)

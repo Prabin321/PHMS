@@ -83,7 +83,11 @@ internal enum class MedicineTypeSaveResult {
     NotOwned
 }
 
-internal class MedicineTypeRepository(private val database: PhmsDatabase, private val userId: Long) {
+internal class MedicineTypeRepository(
+    private val database: PhmsDatabase,
+    private val userId: Long,
+    private val isSessionCurrent: () -> Boolean = { true }
+) {
     private val dao = database.medicineTypeDao()
 
     fun observeAvailable(): Flow<List<MedicineTypeOption>> = dao.observeAvailable(userId)
@@ -97,6 +101,7 @@ internal class MedicineTypeRepository(private val database: PhmsDatabase, privat
         val normalized = name.lowercase(Locale.ROOT)
         return try {
             database.withTransaction {
+                check(isSessionCurrent()) { "Session ended or changed" }
                 val original = dao.findOwned(id, userId)
                 if (original == null) {
                     MedicineTypeSaveResult.NotOwned
@@ -120,6 +125,7 @@ internal class MedicineTypeRepository(private val database: PhmsDatabase, privat
         val normalizedName = name.lowercase(Locale.ROOT)
         return try {
             database.withTransaction {
+                check(isSessionCurrent()) { "Session ended or changed" }
                 if (dao.hasAvailableName(userId, normalizedName)) {
                     MedicineTypeSaveResult.Duplicate
                 } else {

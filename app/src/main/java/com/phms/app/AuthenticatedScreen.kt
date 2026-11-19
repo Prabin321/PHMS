@@ -212,10 +212,11 @@ private fun DrawerSection(label: String) {
 
 @Composable
 private fun PendingItem(label: String) {
-    NavigationDrawerItem(
-        label = { Text("$label · Coming soon") },
-        selected = false, enabled = false,
-        onClick = {},
-        modifier = Modifier.padding(horizontal = 12.dp)
+    // Noninteractive text: unfinished modules must not act like working navigation links.
+    Text(
+        text = "$label · Coming soon",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 12.dp)
     )
 }

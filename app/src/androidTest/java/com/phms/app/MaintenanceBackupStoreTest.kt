@@ -9,6 +9,11 @@ import com.phms.app.data.DoctorRepository
 import com.phms.app.data.MedicineTypeRepository
 import com.phms.app.data.MedicineTypeSaveResult
 import com.phms.app.data.PhmsDatabase
+import com.phms.app.features.HealthStore
+import com.phms.app.features.Food
+import com.phms.app.features.Weight
+import com.phms.app.features.HealthNote
+import com.phms.app.features.NoteType
 import com.phms.app.data.RegistrationInput
 import com.phms.app.data.RegistrationResult
 import com.phms.app.data.UserRepository
@@ -37,6 +42,22 @@ class MaintenanceBackupStoreTest {
             ownerDoctors.add("Dr. Original", "", "original@example.test", "US")
             otherDoctors.add("Dr. Other", "", "other@example.test", "US")
             assertEquals(MedicineTypeSaveResult.Added, ownerTypes.add("Original Private Type"))
+            val originalHealth = HealthStore(db, owner) { true }
+            val otherHealth = HealthStore(db, other) { true }
+            originalHealth.addFood(owner.toString(), Food("Oats", 150, "Test", "2026-11-19"), true)
+            originalHealth.savePlan(owner.toString(), "2026-11-19", "Test plan", 2000, 1900, 0)
+            originalHealth.saveWeight(owner.toString(), Weight("2026-11-19", 65.0))
+            originalHealth.saveNote(owner.toString(), HealthNote(
+                type = NoteType.RECIPE,
+                title = "Test recipe", priority = 3, author = "Test author",
+                fields = mapOf(
+                    "Ingredients" to "Oats", "Steps" to "Cook",
+                    "Calories" to "150", "Cook time (minutes)" to "10", "Rating (1–5)" to "5"
+                ), favorite = true
+            ))
+            otherHealth.saveNote(other.toString(), HealthNote(
+                title = "Other user note", message = "Keep", author = "Other"
+            ))
 
             val store = MaintenanceBackupStore(db)
             val original = store.capture(owner) { true }
@@ -45,10 +66,23 @@ class MaintenanceBackupStoreTest {
             assertNotEquals(original.toList(), encrypted.toList())
             ownerDoctors.add("Dr. New", "", "new@example.test", "US")
             assertEquals(MedicineTypeSaveResult.Added, ownerTypes.add("New Private Type"))
+            originalHealth.addFood(owner.toString(), Food("Unbacked Food", 20, "Test", "2026-11-19"), true)
+            originalHealth.saveWeight(owner.toString(), Weight("2026-11-19", 77.0))
+            originalHealth.saveNote(owner.toString(), HealthNote(
+                title = "New extra note", message = "Should disappear", author = "Test"
+            ))
             store.restore(owner, cipher.decrypt(owner, encrypted)) { true }
             assertEquals("Dr. Original", ownerDoctors.observeDoctors().first().single().name)
             assertEquals("Original Private Type", ownerTypes.observeOwned().first().single().name)
             assertEquals("Dr. Other", otherDoctors.observeDoctors().first().single().name)
+            assertEquals(listOf("Oats"), originalHealth.foods(owner.toString()).map { it.name })
+            assertEquals(65.0, originalHealth.weights(owner.toString()).single().kilograms, 0.001)
+            assertEquals(1900L, originalHealth.dietDay(owner.toString(), "2026-11-19").intake)
+            val restoredNote = originalHealth.notes(owner.toString()).single()
+            assertEquals("Test recipe", restoredNote.title)
+            assertEquals("Oats", restoredNote.fields["Ingredients"])
+            assertTrue(restoredNote.favorite)
+            assertEquals("Other user note", otherHealth.notes(other.toString()).single().title)
         } finally {
             db.close()
         }
@@ -75,6 +109,12 @@ class MaintenanceBackupStoreTest {
             assertEquals("Dr. Keep", repository.observeDoctors().first().single().name)
             val sessionEnded = runCatching { store.restore(owner, snapshot) { false } }
             assertTrue(sessionEnded.isFailure)
+            assertEquals("Dr. Keep", repository.observeDoctors().first().single().name)
+            val malformed = snapshot.toString(Charsets.UTF_8)
+                .replace("\"foods\":[]", "\"foods\":[{\"id\":1}]")
+                .toByteArray(Charsets.UTF_8)
+            val rejected = runCatching { store.restore(owner, malformed) { true } }
+            assertTrue(rejected.isFailure)
             assertEquals("Dr. Keep", repository.observeDoctors().first().single().name)
         } finally {
             db.close()

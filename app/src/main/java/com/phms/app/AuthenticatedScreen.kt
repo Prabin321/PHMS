@@ -67,6 +67,7 @@ internal fun AuthenticatedScreen(
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
     onExportData: () -> Unit,
+    onCloudBackup: () -> Unit,
     onSettings: () -> Unit
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -187,8 +188,12 @@ internal fun AuthenticatedScreen(
                         label = { Text("Export Data") }, selected = false,
                         onClick = { go(onExportData) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
-                    PendingItem("Cloud Backup")
-                    PendingItem("Restore Data")
+                    NavigationDrawerItem(
+                        label = { Text("Cloud Backup / Restore") },
+                        selected = false,
+                        onClick = { go(onCloudBackup) },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     NavigationDrawerItem(
                         label = { Text("Settings") }, selected = false,

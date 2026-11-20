@@ -51,7 +51,9 @@ internal class SessionManager(private val elapsedMillis: () -> Long = { System.n
 
     @Synchronized
     fun logoutIfCurrent(stamp: SessionStamp): Boolean {
-        if (!isCurrent(stamp)) return false
+        // Expired sessions should still be terminated if they are the same
+        // generation; never touch a newer login for another/same account.
+        if (activeUser.value != stamp.userId || generation != stamp.generation) return false
         logout()
         return true
     }

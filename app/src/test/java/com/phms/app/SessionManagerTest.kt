@@ -93,6 +93,15 @@ class SessionManagerTest {
     }
 
     @Test
+    fun conditionalLogoutClosesSameExpiredGeneration() {
+        session.login(7)
+        val stamp = checkNotNull(session.stampFor(7L))
+        now += 600_000L
+        assertTrue(session.logoutIfCurrent(stamp))
+        assertNull(session.currentUserId.value)
+    }
+
+    @Test
     fun newProcessStartsWithoutAnAuthenticatedOwner() {
         session.login(7)
         val restarted = SessionManager { now }

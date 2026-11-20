@@ -50,6 +50,13 @@ internal class SessionManager(private val elapsedMillis: () -> Long = { System.n
         deadline.value?.let { (it - elapsedMillis()).coerceAtLeast(0L) }
 
     @Synchronized
+    fun logoutIfCurrent(stamp: SessionStamp): Boolean {
+        if (!isCurrent(stamp)) return false
+        logout()
+        return true
+    }
+
+    @Synchronized
     fun stampFor(userId: Long): SessionStamp? =
         if (activeUser.value == userId &&
             (deadline.value ?: 0L) > elapsedMillis()

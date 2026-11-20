@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun SettingsScreen(
     onExport: () -> Unit,
+    onCloudBackup: () -> Unit,
     onDeleteAccount: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -43,9 +44,12 @@ internal fun SettingsScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Data and privacy", style = MaterialTheme.typography.titleLarge)
                 Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Export Data") }
+                Button(onClick = onCloudBackup, modifier = Modifier.fillMaxWidth()) {
+                    Text("Encrypted Cloud Backup & Restore")
+                }
                 Text(
-                    "Cloud Backup and Restore are not available yet. Google Drive authorization, " +
-                        "encryption-key handling, and shared health-record integration must be completed first.",
+                    "Requires Google Drive API/OAuth setup. Restore is limited to this app installation; " +
+                        "do not uninstall PHMS if you need to restore its backups.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 HorizontalDivider()

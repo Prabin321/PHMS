@@ -157,7 +157,7 @@ class DoctorContactValidationTest {
 
         override suspend fun listForUser(userId: Long): List<DoctorEntity> =
             rows.value.filter { it.userId == userId }.sortedWith(
-                compareBy<DoctorEntity>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id }
+                compareBy<DoctorEntity> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id }
             )
 
         override suspend fun findOwned(id: Long, userId: Long): DoctorEntity? =

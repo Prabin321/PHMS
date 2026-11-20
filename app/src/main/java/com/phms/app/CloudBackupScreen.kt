@@ -154,6 +154,7 @@ internal fun CloudBackupScreen(
             return
         }
         action = which
+        lastAction = which
         busy = true
         message = ""
         val request = AuthorizationRequest.builder()

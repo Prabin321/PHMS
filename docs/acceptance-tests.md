@@ -75,3 +75,19 @@ This checklist is for disposable accounts and test records only. It is **not** a
 - [ ] Connect Doctor and Medicine Type consumers to Communication and Medication as those teammates deliver them.
 - [ ] Review diff for secrets, unrelated work, generated files and regressions.
 - [ ] Do not merge into `main` before build/tests and user review. Teammate source branch remains unchanged.
+
+
+## November 19 Google Drive implementation update (not yet executed)
+
+The earlier checklist item “configure Google Drive” remains an external prerequisite, but this branch now contains actual `DriveBackupTransport`, `CloudBackupScreen`, Google Identity scope authorization, resumable ciphertext upload with read-back verification, backup listing, confirmation-based restore, and last-success timestamp recording. Do not claim that they work until Google Cloud OAuth is registered and they pass the following acceptance checks:
+
+- [ ] `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest` succeeds with Google Play Services dependency.
+- [ ] Google test user authorizes **drive.appdata** and backup completes with a verified success message and timestamp.
+- [ ] Denied consent, network failure or missing OAuth configuration yields an error without a timestamp change.
+- [ ] Reopen screen and list actual cloud backups; choose one and cancel confirmation without changing records.
+- [ ] Confirm restore: the appropriate owner's Doctors, Medicine Types, Diet, Weight, Notes and Note Details return to the backed-up snapshot; other accounts are unchanged.
+- [ ] Corrupt downloaded data, lost installation key, expired session, foreign account payload and constraint collision all reject the restore without data loss.
+- [ ] Retry works after authorization and network failures.
+- [ ] Account deletion remote-retention policy is explicitly reviewed; no automatic remote deletion is currently implemented.
+
+See `docs/google-drive-backup-setup.md` for the required project, SHA-1 and OAuth instructions.

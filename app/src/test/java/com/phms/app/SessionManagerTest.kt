@@ -80,6 +80,19 @@ class SessionManagerTest {
     }
 
     @Test
+    fun conditionalLogoutOnlyTerminatesTheOriginalSession() {
+        session.login(7)
+        val original = checkNotNull(session.stampFor(7L))
+        session.logout()
+        session.login(12)
+        assertFalse(session.logoutIfCurrent(original))
+        assertEquals(12L, session.currentUserId.value)
+        val current = checkNotNull(session.stampFor(12L))
+        assertTrue(session.logoutIfCurrent(current))
+        assertNull(session.currentUserId.value)
+    }
+
+    @Test
     fun newProcessStartsWithoutAnAuthenticatedOwner() {
         session.login(7)
         val restarted = SessionManager { now }

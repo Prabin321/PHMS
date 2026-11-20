@@ -560,3 +560,11 @@ The separate `diet-notes-search` branch currently contains `features/DietScreen.
 5. Add tests for persistence, multi-account isolation, migration preservation, edit/cancel, search correctness, export, backup integrity, atomic restore, and deletion. Do not merge to `main` before the shared build and tests pass.
 
 This is a code review contract, **not** a merge, a claim of completed integration, or an amendment to the fixed SRA/UML. The independent teammate branch remains unchanged.
+
+## November 19, 2026 follow-up — Room-v8 backup contract and release status
+
+The earlier v7-only snapshot note above is superseded for the integrated Room-v8 tables: `MaintenanceBackupStore` version **2** captures/restores Doctors, private Medicine Types, Food, Daily Plans, Weight, Notes and Note Details. The internal restore is account-bound, prevalidated and transactional. The original teammate `diet-notes-search` branch was not modified; the working adaptation resides on `feature/registration-login` and uses only `phms.db`.
+
+**Still not a cloud feature:** The repository has no confirmed Google Drive OAuth credentials/provider and no verified cloud upload/list/download flow, last-backup timestamp, user-facing restore picker/confirmation, or approved remote deletion policy. The backup codec's Android Keystore key is installation-bound; recovery after uninstall or device replacement is not supported. Future modules (Vital Signs, Medication doses, Appointments and Communication contacts/messages) require owner-scoped data adapters and snapshot extensions before full-app restore.
+
+For the complete functional and security release gate, see `docs/acceptance-tests.md`. This update and the added tests are committed but **no Gradle compilation, CI run or emulator test has been performed here**. Do not merge into `main` until local verification succeeds.

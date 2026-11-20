@@ -46,7 +46,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings }
+private enum class DashboardPage { Overview, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -243,8 +243,14 @@ class MainActivity : ComponentActivity() {
                                                 onExit = { dashboardPage = DashboardPage.Overview }
                                             )
                                         }
+                                        DashboardPage.CloudBackup -> CloudBackupScreen(
+                                            userId = userId,
+                                            stillSignedIn = currentSession,
+                                            onExit = { dashboardPage = DashboardPage.Settings }
+                                        )
                                         DashboardPage.Settings -> SettingsScreen(
                                             onExport = { dashboardPage = DashboardPage.ExportData },
+                                            onCloudBackup = { dashboardPage = DashboardPage.CloudBackup },
                                             onDeleteAccount = {
                                                 login.clearDeleteResult()
                                                 dashboardPage = DashboardPage.DeleteAccount
@@ -284,6 +290,7 @@ class MainActivity : ComponentActivity() {
                                             onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType },
                                             onEditRecords = { dashboardPage = DashboardPage.EditRecords },
                                             onExportData = { dashboardPage = DashboardPage.ExportData },
+                                            onCloudBackup = { dashboardPage = DashboardPage.CloudBackup },
                                             onSettings = { dashboardPage = DashboardPage.Settings }
                                         )
                                     }

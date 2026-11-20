@@ -119,9 +119,51 @@ class DoctorContactValidationTest {
         val rows = MutableStateFlow<List<DoctorEntity>>(emptyList())
 
         override suspend fun insert(doctor: DoctorEntity) {
-            rows.value += doctor
+            val nextId = (rows.value.maxOfOrNull { it.id } ?: 0L) + 1L
+            rows.value += doctor.copy(id = if (doctor.id == 0L) nextId else doctor.id)
         }
 
-        override fun observeForUser(userId: Long) = rows.map { doctors -> doctors.filter { it.userId == userId } }
+        override suspend fun updateOwned(
+            id: Long,
+            userId: Long,
+            name: String,
+            phone: String?,
+            email: String?,
+            phoneRegion: String?,
+            phoneDialingCode: String?,
+            phoneExtension: String?
+        ): Int {
+            if (rows.value.none { it.id == id && it.userId == userId }) return 0
+            rows.value = rows.value.map {
+                if (it.id == id && it.userId == userId) {
+                    it.copy(
+                        name = name,
+                        phone = phone,
+                        email = email,
+                        phoneRegion = phoneRegion,
+                        phoneDialingCode = phoneDialingCode,
+                        phoneExtension = phoneExtension
+                    )
+                } else it
+            }
+            return 1
+        }
+
+        override suspend fun deleteOwned(userId: Long): Int {
+            val originalCount = rows.value.size
+            rows.value = rows.value.filterNot { it.userId == userId }
+            return originalCount - rows.value.size
+        }
+
+        override suspend fun listForUser(userId: Long): List<DoctorEntity> =
+            rows.value.filter { it.userId == userId }.sortedWith(
+                compareBy<DoctorEntity>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id }
+            )
+
+        override suspend fun findOwned(id: Long, userId: Long): DoctorEntity? =
+            rows.value.firstOrNull { it.id == id && it.userId == userId }
+
+        override fun observeForUser(userId: Long) =
+            rows.map { doctors -> doctors.filter { it.userId == userId } }
     }
 }

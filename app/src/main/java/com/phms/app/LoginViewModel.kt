@@ -119,8 +119,8 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
                         }
                     }
                     if (deleted) {
-                        session.logout()
-                        result = null
+                        // Do not log out a newer session that started while deletion was finishing.
+                        if (session.logoutIfCurrent(stamp)) result = null
                         deleteAccountResult = DeleteAccountResult.Deleted
                     } else {
                         deleteAccountResult = DeleteAccountResult.Unavailable

@@ -362,3 +362,11 @@ Updated CR-MEDTYPE-001 and the engineering contract with the account-private cat
 - **Implementation.** Added `logoutIfCurrent(stamp)` to `SessionManager` to prevent an in-flight account deletion completion from logging out a newer login on the device; the original login generation is required. Other maintenance writes continue checking generation-bound session stamps. No UML transition changes.
 - **Classification / approval.** Internal security regression fix; user-requested reliability; not instructor-approved wording.
 - **Tests.** Existing `SessionManagerTest` exercises expired and stale stamps. The new conditional-logout behavior needs explicit additional unit coverage; tests not executed.
+
+### CR-DM-TEST-001 · 2026-11-19 · Doctor contact UI-test fake DAO update
+
+- **Requirement and cause.** SRA §4.9/001/003 Doctor add/edit/contact validation. Production `DoctorDao` gained `updateOwned`, `deleteOwned`, `listForUser`, and `findOwned` for owner-safe edit/export/restore, while `DoctorContactValidationTest.FakeDoctorDao` still implemented only the former interface.
+- **Implemented behavior.** Implemented these four methods in the instrumentation test fake, preserving record IDs and enforcing userId filters; fake `insert` now assigns a unique ID to resemble Room's auto-generated primary key. The production Doctor screen and Room schema were not changed.
+- **Classification / approval.** Test compatibility fix, no change to SRA, no instructor approval asserted.
+- **UML impact.** None (test double only).
+- **Tests.** Must run `assembleDebugAndroidTest` and `connectedDebugAndroidTest`; code reviewed but compilation/execution has not occurred in this environment.

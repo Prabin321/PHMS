@@ -17,10 +17,10 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 | REG-002 | Login Existing User | [ ] | [ ] | |
 | REG-003 | Forgot Password | [ ] | [ ] | |
 | REG-004 | Logout | [ ] | [ ] | |
-| VIT-001 | Record Vital Sign | [ ] | [ ] | |
-| VIT-002 | Validate Reading | [ ] | [ ] | |
-| VIT-003 | Edit Reading | [ ] | [ ] | |
-| VIT-004 | Check Reading Limits | [ ] | [ ] | |
+| VIT-001 | Record Vital Sign | [x] | [ ] | Sabik Ghimire |
+| VIT-002 | Validate Reading | [x] | [ ] | Sabik Ghimire |
+| VIT-003 | Edit Reading | [x] | [ ] | Sabik Ghimire |
+| VIT-004 | Check Reading Limits | [ ] | [ ] | Sabik Ghimire |
 | MED-001 | Add Medicine | [ ] | [ ] | |
 | MED-002 | Check Medicine Safety | [ ] | [ ] | |
 | MED-003 | Medicine Reminder | [ ] | [ ] | |
@@ -54,6 +54,11 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 | DM-005 | Restore Data | [ ] | [ ] | |
 | DM-006 | Export Data | [ ] | [ ] | |
 | DM-007 | Delete Account | [ ] | [ ] | |
+
+**Vital Signs status (2026-11-26, `feature/vital-signs-ui`, not yet merged; revised after independent review).**
+- **VIT-001 to VIT-003:** Built is ticked because they are implemented, including unit entry and correction limited to the one documented unit per type (see `engineering.md`, "Unit policy"), and their automated JVM, Room and Compose tests pass on the emulator.
+- **VIT-004:** not ticked. Limit checking, default and customizable limits, and the out-of-limit user notice are implemented and tested, but its post-condition "triggers a Monitoring alert (MON-004)" only reaches a handoff interface until Monitoring exists.
+- **Tested** stays unticked for all four until the team's formal Test Plan is executed. See `engineering.md`, "Vital Signs module, VIT-001 to VIT-004".
 
 ---
 

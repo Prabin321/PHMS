@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
+    onVitalSigns: () -> Unit,
     onDoctors: () -> Unit,
     onDiet: () -> Unit,
     onNotes: () -> Unit,
@@ -151,7 +152,10 @@ internal fun AuthenticatedScreen(
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     DrawerSection("Health tracking")
-                    PendingItem("Vital Signs")
+                    NavigationDrawerItem(
+                        label = { Text("Vital Signs") }, selected = false,
+                        onClick = { go(onVitalSigns) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     PendingItem("Medication")
                     NavigationDrawerItem(
                         label = { Text("Diet") }, selected = false,
@@ -274,6 +278,13 @@ internal fun AuthenticatedScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DashboardActionCard(
+                            title = "Vital Signs", detail = "Readings and limits", symbol = "♥",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onVitalSigns() }
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DashboardActionCard(
                             title = "Doctors", detail = "Saved care contacts", symbol = "✚",

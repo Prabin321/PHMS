@@ -40,13 +40,18 @@ import com.phms.app.features.DietScreen
 import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
+import com.phms.app.data.VitalSignsRepository
+import com.phms.app.session.SessionBinding
+import com.phms.app.vitals.VitalAlertHandoff
+import com.phms.app.vitals.VitalSignsScreen
+import com.phms.app.vitals.VitalSignsService
 import com.phms.app.ui.theme.PHMSTheme
 import com.phms.app.ui.theme.PhmsBackdrop
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Overview, VitalSigns, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -218,6 +223,20 @@ class MainActivity : ComponentActivity() {
                                         notesAuthor = account?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty()
                                     }
                                     when (dashboardPage) {
+                                        DashboardPage.VitalSigns -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val vitals = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { binding ->
+                                                    VitalSignsService(
+                                                        VitalSignsRepository(PhmsDatabase.get(applicationContext), binding),
+                                                        VitalAlertHandoff.NotIntegrated
+                                                    )
+                                                }
+                                            }
+                                            if (vitals != null) {
+                                                VitalSignsScreen(vitals, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
                                         DashboardPage.Diet -> {
                                             DietScreen(healthStore, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
                                         }
@@ -283,6 +302,7 @@ class MainActivity : ComponentActivity() {
                                         DashboardPage.Overview -> AuthenticatedScreen(
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
+                                            onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onDiet = { dashboardPage = DashboardPage.Diet },
                                             onNotes = { dashboardPage = DashboardPage.Notes },

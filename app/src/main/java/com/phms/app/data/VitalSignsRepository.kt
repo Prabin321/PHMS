@@ -34,7 +34,11 @@ internal class VitalSignsRepository(
     private val database: PhmsDatabase,
     private val session: SessionBinding
 ) {
-    private val userId = session.userId
+    /** The signed-in account this repository reads and writes for. */
+    val userId = session.userId
+
+    /** True while this repository's login session is still current. Re-check at every render. */
+    fun isSessionCurrent(): Boolean = session.isCurrent()
     private val readings = database.vitalSignDao()
     private val limits = database.vitalLimitDao()
 
@@ -85,6 +89,83 @@ internal class VitalSignsRepository(
     suspend fun saveLimits(limit: VitalLimitEntity) {
         authorizedWrite { limits.save(limit.copy(id = 0, userId = userId)) }
     }
+
+    /**
+     * Owner-scoped operations available only inside [inTransaction]. Callers cannot create one,
+     * and the one they receive stops working when that transaction ends: every call checks that
+     * the transaction is still running on the calling thread and that the session is current,
+     * so a leaked reference cannot read or write after commit, rollback, logout, an account
+     * switch or idle expiry. All calls stay scoped to this repository's account.
+     */
+    interface VitalsTransaction {
+        suspend fun reading(id: Long): VitalSignEntity?
+        suspend fun limits(type: String): VitalLimitEntity?
+        suspend fun insert(reading: VitalSignEntity): Long
+        suspend fun update(
+            id: Long, value1: Double, value2: Double?, unit: String, recordedAt: Long, updatedAt: Long, outOfLimit: Boolean
+        ): Boolean
+    }
+
+    /**
+     * Bound to the one authorized transaction that created it: the thread Room runs that
+     * transaction on, and an open flag cleared when it ends. Reads are re-checked after the DAO
+     * call resumes, so data is never returned once the session has ended or changed.
+     */
+    private inner class ActiveTransaction(private val owner: Thread) : VitalsTransaction {
+        @Volatile var open = true
+
+        private fun guard() {
+            check(open) { "Transaction already finished" }
+            check(Thread.currentThread() === owner) { "Not inside the authorized transaction" }
+            check(database.inTransaction()) { "Not inside the authorized transaction" }
+            session.requireCurrent()
+        }
+
+        override suspend fun reading(id: Long): VitalSignEntity? {
+            guard()
+            val result = readings.getById(id, userId)
+            guard()
+            return result
+        }
+
+        override suspend fun limits(type: String): VitalLimitEntity? {
+            guard()
+            val result = limits.getForUserAndType(userId, type)
+            guard()
+            return result
+        }
+
+        override suspend fun insert(reading: VitalSignEntity): Long {
+            guard()
+            return readings.insert(reading.copy(id = 0, userId = userId))
+        }
+
+        override suspend fun update(
+            id: Long, value1: Double, value2: Double?, unit: String, recordedAt: Long, updatedAt: Long, outOfLimit: Boolean
+        ): Boolean {
+            guard()
+            return readings.updateReading(id, userId, value1, value2, unit, recordedAt, updatedAt, outOfLimit) == 1
+        }
+    }
+
+    /**
+     * Runs [block] in one Room transaction (Room serializes write transactions), so a decision
+     * based on what [block] reads (the existing reading, the limits in force) is made on the same
+     * data it writes. Same session rules as every write: checked before, on every operation, and
+     * finally after [block] inside the transaction, which is the authorization point.
+     */
+    suspend fun <T> inTransaction(block: suspend VitalsTransaction.() -> T): T = authorizedWrite {
+        val transaction = ActiveTransaction(Thread.currentThread())
+        try {
+            transaction.block()
+        } finally {
+            transaction.open = false
+        }
+    }
+
+    /** VIT-004: remove this account's customized limits for [type] so the defaults apply again. */
+    suspend fun resetLimits(type: String): Boolean =
+        authorizedWrite { limits.deleteForUserAndType(userId, type) == 1 }
 
     private suspend fun <T> authorizedRead(read: suspend () -> T): T {
         session.requireCurrent()

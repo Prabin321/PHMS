@@ -18,9 +18,11 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Manual v8 -> v9 upgrade fixtures (androidTest com.phms.app.upgrade) run only through
-        // `adb shell am instrument -e phmsUpgradeFixture ...`; see docs/engineering.md.
+        // Manual checks run only through `adb shell am instrument`; see docs/engineering.md.
+        // v8 -> v9 upgrade fixtures (-e phmsUpgradeFixture):
         testInstrumentationRunnerArguments["notPackage"] = "com.phms.app.upgrade"
+        // Layout screenshots (-e phmsLayoutCheck), marked @ManualOnly:
+        testInstrumentationRunnerArguments["notAnnotation"] = "com.phms.app.manual.ManualOnly"
     }
 
     buildTypes {

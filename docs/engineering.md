@@ -192,9 +192,9 @@ Doctors opens on **Saved Doctors**. The **Add Doctor** tab keeps its draft while
 #### `vital_limits` (VIT-004 "default limits can be changed by the user")
 `id`, `userId`, `type` (unique per user), `min1`, `max1`, `min2` (nullable), `max2` (nullable). **Implemented in `PhmsDatabase` version 9** (`data/VitalLimitEntity.kt`, `data/VitalLimitDao.kt`); foreign key `userId` → `users.id` with `ON DELETE CASCADE`, unique index (`userId`, `type`).
 
-**Open initialization decision:** the Room layer provides `VitalLimitDao.save`/`updateLimits` but **seeds no default values**. Which component creates a new user's default limits (registration vs. first use of Vital Signs), and the final values below, must be decided before VIT-004 integration. Do not change Registration to create them without Prabin's agreement.
+**Initialization (implemented 2026-11-26, `feature/vital-signs-ui`):** no default rows are seeded and Registration is unchanged. The limits in force for a type are the account's saved row if one exists, otherwise the defaults below, computed in code (`vitals/VitalRules.kt`, `VitalType.defaultLimits`). New accounts and accounts upgraded from older database versions therefore get the same defaults with no schema or registration change. A row is written only when the user customizes a type, and "Reset to default" deletes it. The default **values** below remain team-to-confirm.
 
-Proposed defaults (**demo values, not medical advice; team to confirm**):
+Defaults (**demo values, not medical advice; team to confirm**), used as implemented:
 
 | Type | Safe limits (default) | Possible values (VIT-002 rejects outside) |
 | --- | --- | --- |
@@ -508,7 +508,7 @@ Use these exact strings (from the SRA) in `strings.xml`:
 | Reminder repeat interval | 5 minutes | Proposed |
 | Dose window | Generate 7 days ahead, top up daily | Proposed |
 | Daily calorie goal default | 2000 | Proposed |
-| Vital safe limits / possible ranges | Table in 3.2 | Proposed |
+| Vital safe limits / possible ranges | Table in 3.2 (implemented as-is in `vitals/VitalRules.kt`) | Proposed; values still need team confirmation |
 | COMM-002 doctor reply | User records reply in app | Proposed |
 | COMM-005 e-mail alerts | SMS automatic; e-mail prompted in app | Proposed |
 | Backup location | User-chosen file via file picker (Drive allowed) | Proposed |
@@ -624,3 +624,121 @@ Validation (VIT-002) and limit checks (VIT-004) belong to the Vital Signs featur
   - *Not verified:* upgrades from real databases at versions 1 to 7 created by historical app builds. Those are covered only by fixtures built from the exported 1.json and 7.json schemas (`PhmsDatabaseMigrationTest`), and versions 2 to 6 have no exported schema.
 - *Alternate `AppDatabase` v1 (from `feature/database-session`):* it used the same file name `phms.db`, but no app code ever opened it, and no installation holding it is known. If such a file ever existed on a device, its schema differs from `PhmsDatabase` v1 and Room would fail on open (there is no destructive fallback, so nothing is deleted automatically). Before any recovery, that device's data must be exported manually; do not uninstall the app or delete `phms.db` without checking.
 - *Final run on Pixel_7 (API 37):* `:app:assembleDebug` pass; `:app:testDebugUnitTest` 42/42; `:app:lintDebug` 0 errors, 18 warnings, 2 hints (same as baseline); `:app:connectedDebugAndroidTest` 75 tests (after the final review; 74 after the second, 71 after the first), 9 failures, all confirmed baseline failures (Drive codec `Caller-provided IV not permitted` ×5 including `MaintenanceBackupStoreTest`; `AddMedicineTypeNavigationTest`, `DoctorContactValidationTest`, `InternationalPhoneFieldTest`, `LogoutNavigationTest` UI tests).
+
+## November 26, 2026 — Vital Signs module, VIT-001 to VIT-004 (`feature/vital-signs-ui`)
+
+Built on the v9 integration (`78245dc`). Uses the existing `PhmsDatabase`, single `SessionManager`, `SessionBinding`/`SessionDisplay`, `MainActivity` navigation and Material 3 components. No new database, session, navigation system or UI framework, and no schema change (still Room v9). Revised after an independent review the same day.
+
+**Files.**
+- `vitals/VitalRules.kt`: `VitalType` (codes, units, labels, possible and default ranges), `VitalValidator` (VIT-002 and limit input) and `VitalLimitChecker` (VIT-004). Pure Kotlin.
+- `vitals/VitalSignsService.kt`: transactional record and edit, edit loading, limits, and the MON-004 handoff.
+- `vitals/VitalSignsScreen.kt`: Readings, Record and Limits tabs, plus the edit form.
+- `data/VitalSignsRepository.kt`: adds `inTransaction` (owner-scoped operations in one Room transaction), `resetLimits`, a public `userId` and `isSessionCurrent()`.
+- `MainActivity.kt` and `AuthenticatedScreen.kt`: the destination, drawer entry and dashboard card.
+
+This replaces the planned `logic/VitalValidator.kt` / `ui/vitals/*` layout in section 2.
+
+**VIT-001 Record.** The user picks a type (blood pressure: systolic and diastolic; glucose level; cholesterol; heart rate), enters the value(s), **selects the unit** (required, SRA §4.2/001) and enters the date (YYYY-MM-DD) and time (HH:MM, 24-hour), which start at the current time. Buttons are Submit, Cancel (discards the draft) and Exit screen. Saved readings are listed newest first, showing the type, value with its **saved unit exactly as stored**, date/time, an "Outside limits" or "Within limits" label (text and colour) and "Edited". A save failure shows "Could not save the reading. Please try again."
+
+**Unit policy.** Each type accepts exactly its documented unit: blood pressure mmHg, glucose mg/dL, cholesterol mg/dL, heart rate bpm (`VitalType.allowedUnits`).
+- The form offers those units as a required selection.
+- Record and Edit use the same validation: blank → "Choose a unit"; anything else → "Use <unit> for <type>".
+- No value is ever converted.
+- A stored reading whose unit is not allowed (for example imported data) is shown with its saved unit, offered for correction, and cannot be saved until a supported unit is chosen.
+- **Acceptance limitation:** the SRA lets the user enter and correct a unit but does not say which alternative units (for example mmol/L) are valid or how to convert them. So today the only possible "correction" is to the documented unit. Adding units with an approved conversion policy is a **team decision**.
+
+**VIT-002 Validate** (`VitalValidator.validateReading`; nothing invalid is ever saved, and field-level errors keep the typed input):
+
+| Check | Rule |
+| --- | --- |
+| Required | Every value, the unit, date and time |
+| Number | Grammar `-?[0-9]+(\.[0-9]+)?`: ASCII digits, optional leading `-`, optional `.` with digits. Locale-independent; rejects commas, exponents, `NaN`, `Infinity`, `+`, hex and non-ASCII digits |
+| Plausible | Inclusive "possible values" from section 3.2: systolic 50–300, diastolic 30–200 mmHg; glucose 10–1000; cholesterol 50–1000 mg/dL; heart rate 20–300 bpm |
+| Blood pressure | Both values required; systolic must be greater than diastolic. A second value on a one-value type is rejected |
+| Unit | See the unit policy |
+| Date | Exactly `YYYY-MM-DD` with a four-digit year (no sign or expanded year), strictly a real calendar date, from 1900-01-01 |
+| Time | Exactly `HH:MM`, 00:00–23:59 |
+| Not future | At most 60 s after now |
+| Type | One of the four codes |
+
+The 1900 lower bound and the 60-second tolerance are implementation sanity checks, not SRA rules. Shape and range are checked before any epoch conversion, and conversion errors become field errors rather than crashes.
+
+**Time zone and daylight-saving policy.** Readings are stored as epoch milliseconds (unchanged). Dates and times are entered and shown in the device's time zone.
+- **Spring-forward gap** (for example 02:30 on the change day): the time does not exist, so it is **rejected** with "This time does not exist on this date because of a daylight-saving change". It is never shifted.
+- **Fall-back overlap** (for example 01:30 happening twice): the form shows "First (UTC-05:00)" and "Second (UTC-06:00)". One must be chosen, otherwise "This time occurs twice on this date. Choose which one" is shown. Both occurrences can be saved.
+- **Occurrence choices are bound to one timestamp:** the choice is stored as (date, time, zone, offset) (`LocalOccurrence`). Validation uses it only when all four match the entry being saved. Editing the date or time clears it in the form, and a choice made for another time, date or zone is never reused, so the user must choose again.
+- **Edits keep the exact instant:** an edit is compared with the baseline it was loaded from (date and time as shown in the load zone, stored instant, revision). If the date and time fields still show the baseline values and no different occurrence was chosen, the **exact stored instant is kept** (including seconds and milliseconds). That holds even if the device time zone changed while the form was open, so unchanged fields are never reinterpreted.
+- **Saved fall-back readings:** for a saved reading in a repeated hour, the saved occurrence is preselected while the zone is unchanged. Choosing the other occurrence is an explicit correction and moves the reading.
+- **Changed fields** are interpreted in the device time zone in force at Submit.
+- **Zone changes:** saved instants stay correct and are displayed in the current zone.
+
+**VIT-003 Edit.** Tapping a reading loads it through a session-checked, owner-scoped read.
+- **Load failure:** a storage failure shows "Could not load the reading. Please try again." with **Retry**. A missing reading and another account's id show the same "This reading is no longer available." (no disclosure), and an ended session shows the session message. Other exceptions are not caught.
+- **Correcting:** the type is fixed; the value(s), unit and date/time can be corrected. Submit validates (VIT-002), re-checks limits (VIT-004), sets a new `updatedAt` revision and keeps the `id` and owner. Cancel and Exit screen discard the changes.
+- **Changed meanwhile:** if the reading was changed after the form opened (its revision or instant differs from the loaded baseline), nothing is overwritten and "This reading was changed after you opened it" is shown.
+- **Restored drafts:** unsaved form fields are saved as one draft stamped with the reading id, its revision, and the **time zone its date/time fields were shown in** ("new" for Record). After screen or activity recreation, the reading is reloaded, and a draft whose stamp does not match is **discarded** and the current values are shown:
+  - with "This reading changed after your unsaved edits were made…" when the revision differs;
+  - with "Your device time zone changed after your unsaved edits were made…" when only the zone differs. A draft's date/time text is never reinterpreted in another zone.
+  - A draft whose reading, revision and zone all match is restored. A live (not recreated) edit form keeps its loaded baseline when the zone changes, so an unchanged timestamp keeps its exact instant.
+- Delete is not offered; the SRA does not require it.
+
+**VIT-004 Limits.**
+- **Comparison:** a reading is within limits when every value is ≥ minimum and ≤ maximum. Blood pressure is outside if systolic **or** diastolic is outside.
+- **Limits in force:** the account's saved row, else the defaults (section 3.2).
+- **Customizing:** each bound is a number from 0 up to the type's highest possible value, minimum strictly below maximum, and blood pressure needs both pairs. "Reset to default" deletes the row. Values round-trip exactly through the form: editable numbers are formatted as plain decimals, never scientific notation, so 0.0001 is shown as `0.0001`.
+- **When limits change:** `outOfLimit` is the result at save time. Saved readings and their status are never rewritten when limits change, and no retroactive alert is sent; editing re-checks against the limits then in force.
+- **Out-of-limit save:** shows a "Reading outside your limits" dialog with the value, unit and limits, labelled as a demonstration check, not medical advice.
+
+**Concurrency.** Record and edit each read the limits in force (and, for edits, the stored reading and its revision) and write in **one** Room transaction (`VitalSignsRepository.inTransaction`; Room serializes write transactions).
+- **Transaction receiver:** `inTransaction` passes a private, non-constructible `VitalsTransaction`, bound to the exact transaction that created it (that transaction's thread and an open flag cleared when it ends).
+  - **Checks:** every call checks the binding, that a Room transaction is active, and that the session is current. Reads (`reading`, `limits`) check again **after** the DAO call resumes, so no row is returned if the session ended during the query.
+  - **Leaked references:** one leaked out of the block is rejected for reads and writes after commit, rollback, logout, account switch or expiry. That includes use from another thread and reuse inside a later transaction.
+  - Owner-scoped DAO predicates and the final in-transaction write check are unchanged.
+- **Limit races:** a limit change racing a save waits for the save's transaction. The save keeps the limits it read and the matching status; the change applies to later saves (tested).
+- **Event identity:** an edit's revision is strictly increasing (`max(now, previous + 1)`), so several transitions in the same millisecond, and out → in → out, get distinct (`readingId`, `revision`) event ids (tested).
+- A concurrent limit change is therefore used if it committed first and has no effect otherwise.
+- Two edits loaded from the same revision cannot both commit: the second gets a conflict.
+- The in→out transition is decided once per committed change, so simultaneous edits produce one Monitoring event (tested with 8 parallel edits).
+- No schema change was needed: the existing `updatedAt` column is the revision.
+
+**Session contract.** The repository is created with `SessionBinding.of(login, userId)` inside the existing `key(activeUserId)` block, remembered per `userId`. A new login (even to the same account) recreates it.
+- **What is shown:** readings and limits are rendered only from `SessionDisplay.displayed()`, and `state` is read only to recompose.
+- **Render-time gate:** the screen also checks `repository.isSessionCurrent()` on every recomposition. After logout, idle expiry, an account switch or a re-login it shows only "Your session ended. Please sign in again.", so open forms and dialogs disappear.
+- **Writes follow the approved authorization point:** the final session check inside the write transaction. A write rejected there returns `SessionEnded` and nothing is saved. A write that **passed** it commits even if logout happens immediately afterwards; it stays owned by its user, and the ended session can no longer show it.
+- **Form drafts** (values being typed, or the single reading being edited) are saveable form state, as in Doctors, not record lists, and are discarded with the signed-in composition.
+
+**Layout.**
+- On narrow screens or with large text (width < 440 dp or font scale > 1.15), date and time stack vertically, the tabs become scrollable with whole-word labels, and the header is smaller. While the keyboard is open, the header is hidden.
+- Checked with screenshots at font scale 2.0 and density 560 (about 308 dp wide) with the keyboard open, using `manual/VitalSignsLayoutCheck`. That check is manual and excluded from Gradle runs.
+- The dashboard itself (Prabin's) also wraps heavily at that size; not changed here.
+
+**MON-004 interface (handoff only; Monitoring not implemented).** `VitalAlertHandoff.onOutOfLimit(VitalOutOfLimitEvent)` runs **after** the reading's transaction has committed. That is tested: the handoff sees the committed row and runs outside any transaction.
+- **Event contents:** user id, reading id, `revision` (the committed `updatedAt`; 0 for a new reading), type, values, unit, `recordedAt` and the limits used.
+- **When it fires:** a new out-of-limit reading, or an edit that turns an in-limit reading out of limits. It does not fire when limits change, for an edit of an already-out reading, or for an edit back within limits.
+- **Failure isolation:** exceptions are swallowed, so a Monitoring failure never undoes a saved reading.
+- **Today:** `MainActivity` passes `VitalAlertHandoff.NotIntegrated`: **no alert is stored or sent, and VIT-004's "triggers a Monitoring alert (MON-004)" post-condition is not met end to end.**
+
+Requirements for the MON-004 implementation (Sabik):
+1. **Stable identity:** one alert per (`readingId`, `revision`), unique in storage.
+2. **Owner-scoped persistence:** a v10 `alerts` table (`type = VITAL_OUT_OF_LIMIT`, `relatedId` = reading id, `userId` FK with CASCADE, revision, created time, delivery state), reviewed with the team as a schema change.
+3. **Durability:** the in-process callback is lost if the process dies between commit and callback. The durable design writes the `alerts` row **in the same transaction** as the reading (an outbox), and background delivery reads it from there.
+4. **Duplicates:** insert-or-ignore on the unique key; delivery marks rows sent.
+5. **Retry:** WorkManager retries undelivered alerts with backoff, using the row's owner and never the interactive session (section 13, item 5).
+6. **Delivery:** the user-facing alert, plus COMM-005 `AlertSender` to designees with `notifyVitals`, with message content limited as in section 5.7.
+
+**Tests.** All run on the Pixel_7 emulator (API 37) on 2026-11-26.
+- JVM: `VitalValidatorTest` (17) and `VitalLimitCheckerTest` (4). Covers every validation rule; four-digit and expanded/signed years; earliest-date and future boundaries; spring-forward gap; both fall-back occurrences; keeping the stored instant; unit rules; plain-decimal round trips; locale-independent parsing; inclusive limit boundaries.
+- Room instrumentation: `VitalSignsServiceTest` (26). Covers all four types; persistence across reopen; invalid input never saved; defaults and boundaries; per-account custom limits and reset; no rewrite on limit change; handoff transitions, failure isolation and committed-data visibility; edit identity, ownership and manipulated ids; editing a second-occurrence reading without shifting it; required and correctable units; edit-load storage failure (a real `SQLiteException`), missing, other account and ended session; stale-edit conflict; 8 simultaneous edits; logout before and after the final check; decimal limits round trip; an account upgraded from v8; a device time-zone change during an edit; a changed ambiguous timestamp needing a fresh choice; a leaked transaction receiver rejected for reads and writes (after the transaction, from another thread, after logout); same-millisecond transitions and out→in→out with distinct event ids; a limit update racing a save; session revoked while a receiver's `reading`/`limits` query runs (the block receives nothing); a leaked receiver rejected inside a later transaction while that transaction's own receiver works.
+- Compose: `VitalSignsScreenTest` (20). Covers every type with unit selection; validation errors with preserved input; blood-pressure rules; the out-of-limit dialog and card; edit prefill, cancel and update; customized limits and reset; logout, switch and re-login clearing the screen; form and dialog disappearing at logout; idle expiry; edit-load failure with Retry; showing and correcting a saved unit; Cancel/Exit discarding unsaved changes; logout with an edit form open; the fall-back occurrence choice and spring-forward rejection; stacked date/time at font scale 2 and 320 dp; an occurrence choice cleared when the time or date changes; an unchanged second-occurrence edit keeping its instant; a restored draft discarded after the reading changed, and kept when it did not; a restored draft discarded after the device zone changed (Chicago → Tokyo), showing Tokyo values and keeping the exact epoch on an unchanged submit.
+- Navigation: `VitalSignsNavigationTest` (1), through `MainActivity`: dashboard card, record, back, reopen through the **drawer menu**, then logout.
+
+**Unresolved decisions (team).**
+- The default and possible values are demonstration values awaiting confirmation; cholesterol's default minimum (0) is below its lowest possible reading (50).
+- Which alternative units are allowed, if any, and their conversion.
+- The date/time sanity bounds (1900 and 60 seconds).
+- MON-004 alert storage and delivery (above).
+
+**Handoffs.**
+- Prabin / Data Maintenance: include `vital_signs` and `vital_limits` in `MaintenanceBackupStore` (snapshot version bump), DM-006 export and the Search `TeamSearchSource`.
+- Monitoring: MON-004 as above.
+- Communication: COMM-005 `AlertSender`.

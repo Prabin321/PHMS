@@ -104,6 +104,40 @@ class DoctorsTabsTest {
             rows.value += doctor
         }
 
+        // Integration fix: owner-scoped members added to DoctorDao after this fake was written
+        // (same compatibility fix as DoctorContactValidationTest, 6513a79). Not used by these tabs tests.
+        override suspend fun updateOwned(
+            id: Long,
+            userId: Long,
+            name: String,
+            phone: String?,
+            email: String?,
+            phoneRegion: String?,
+            phoneDialingCode: String?,
+            phoneExtension: String?
+        ): Int {
+            if (rows.value.none { it.id == id && it.userId == userId }) return 0
+            rows.value = rows.value.map {
+                if (it.id == id && it.userId == userId) it.copy(
+                    name = name, phone = phone, email = email, phoneRegion = phoneRegion,
+                    phoneDialingCode = phoneDialingCode, phoneExtension = phoneExtension
+                ) else it
+            }
+            return 1
+        }
+
+        override suspend fun deleteOwned(userId: Long): Int {
+            val before = rows.value.size
+            rows.value = rows.value.filterNot { it.userId == userId }
+            return before - rows.value.size
+        }
+
+        override suspend fun listForUser(userId: Long): List<DoctorEntity> =
+            rows.value.filter { it.userId == userId }
+
+        override suspend fun findOwned(id: Long, userId: Long): DoctorEntity? =
+            rows.value.firstOrNull { it.id == id && it.userId == userId }
+
         override fun observeForUser(userId: Long) = rows.map { doctors -> doctors.filter { it.userId == userId } }
     }
 }

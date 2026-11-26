@@ -1,0 +1,42 @@
+{
+  "userVersion": 8,
+  "identityHash": "420e240596ebe06fa886bbe1a3aaaf2f",
+  "rowCounts": {
+    "users": 2,
+    "login_logs": 1,
+    "doctors": 2,
+    "medicine_types": 10,
+    "food": 2,
+    "daily_plan": 1,
+    "weight": 1,
+    "notes": 2,
+    "note_details": 1
+  },
+  "rowsSha256": "dc804bd8e06d9be499dda88c0d11fd9600e4275ed24221f51b2c9910e6a9cfb6",
+  "v8SchemaSha256": "cd6e7a73189b4b626f0163a3ebe987051d32a55270750f30bc46665cc080f3bf",
+  "users": [
+    {
+      "id": "1",
+      "loginId": "AliceUpg01",
+      "phoneText": "+12025550101",
+      "phoneExtension": "42",
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "0",
+      "failedResetCount": "1",
+      "resetLocked": false
+    },
+    {
+      "id": "2",
+      "loginId": "BobUpgrade2",
+      "phoneText": "+14155550132",
+      "phoneExtension": null,
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "2",
+      "failedResetCount": "3",
+      "resetLocked": true
+    }
+  ],
+  "createdBy": "unmodified app classes at the installed build"
+}

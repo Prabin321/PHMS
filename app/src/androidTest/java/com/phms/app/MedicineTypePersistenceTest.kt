@@ -106,7 +106,7 @@ class MedicineTypePersistenceTest {
 
     private inline fun <T> withDatabase(block: (PhmsDatabase) -> T): T {
         val database = Room.databaseBuilder(context, PhmsDatabase::class.java, databaseName)
-            .addMigrations(PhmsDatabase.MIGRATION_6_7)
+            .addMigrations(*PhmsDatabase.MIGRATIONS)
             .addCallback(PhmsDatabase.MEDICINE_TYPE_SEED)
             .build()
         return try {

@@ -18,6 +18,9 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Manual v8 -> v9 upgrade fixtures (androidTest com.phms.app.upgrade) run only through
+        // `adb shell am instrument -e phmsUpgradeFixture ...`; see docs/engineering.md.
+        testInstrumentationRunnerArguments["notPackage"] = "com.phms.app.upgrade"
     }
 
     buildTypes {
@@ -34,6 +37,13 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    // Exported Room schemas are packaged as androidTest assets and read by the ExportedSchema test helper
+    // (androidTest data/ExportedSchema.kt) to build historical databases for migration tests.
+    sourceSets {
+        getByName("androidTest") {
+            assets.directories.add("$projectDir/schemas")
+        }
     }
 }
 

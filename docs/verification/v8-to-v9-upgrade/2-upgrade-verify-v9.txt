@@ -1,0 +1,12 @@
+$ adb install -r <v9 app-debug.apk> && adb install -r <v9 app-debug-androidTest.apk>   (no uninstall)
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+$ adb shell am instrument -w -e phmsUpgradeFixture verify -e class com.phms.app.upgrade.UpgradeFixtureVerifyTest com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.upgrade.UpgradeFixtureVerifyTest:.
+
+Time: 4.658
+
+OK (1 test)

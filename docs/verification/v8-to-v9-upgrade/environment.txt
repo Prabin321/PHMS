@@ -1,0 +1,11 @@
+date: 2026-11-26T20:03:22Z
+device: sdk_gphone16k_arm64, API 37
+baseline commit: fd519570c334af6a50cafa2afad928374ab0bf8c
+baseline app/src/main content sha1 (git archive): d72ca041ac95abcc170f3f8678b1795bf7048314
+build tree app/src/main content sha1:           d72ca041ac95abcc170f3f8678b1795bf7048314
+fd51957-generated 8.json byte-identical to committed 8.json: yes
+8.json identityHash: 420e240596ebe06fa886bbe1a3aaaf2f
+9.json identityHash: cbe9256e3b47e4dff548b7ebe481dd9a
+v8 app APK sha256: 17eed6bedf1cc2ef3174a29ad59883f35bfeaef4ea09abf12a4511d1bb24a120
+v9 app APK sha256: 035b499afebf68ed36304d6cbf49777609efac7180fbb6f7f9f4721a20f92b29
+com.phms.app installed before run: no

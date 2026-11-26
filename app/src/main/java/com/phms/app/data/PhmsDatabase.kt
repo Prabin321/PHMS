@@ -121,9 +121,10 @@ internal interface LoginLogDao {
     entities = [
         UserEntity::class, LoginLogEntity::class, DoctorEntity::class, MedicineTypeEntity::class,
         FoodEntity::class, DailyPlanEntity::class, WeightEntity::class,
-        NoteEntity::class, NoteDetailsEntity::class
+        NoteEntity::class, NoteDetailsEntity::class,
+        VitalSignEntity::class, VitalLimitEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 internal abstract class PhmsDatabase : RoomDatabase() {
@@ -132,6 +133,8 @@ internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun doctorDao(): DoctorDao
     abstract fun medicineTypeDao(): MedicineTypeDao
     abstract fun healthRecordsDao(): HealthRecordsDao
+    abstract fun vitalSignDao(): VitalSignDao
+    abstract fun vitalLimitDao(): VitalLimitDao
 
     companion object {
         const val NAME = "phms.db"
@@ -253,6 +256,45 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 9 adds Vital Signs (VIT-001 to VIT-004, MON-004). Strictly additive: creates
+         * two new owner-scoped tables and their indexes; no existing table, row or seed changes.
+         * SQL matches the exported schemas/com.phms.app.data.PhmsDatabase/9.json.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vital_signs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`userId` INTEGER NOT NULL, `type` TEXT NOT NULL, `value1` REAL NOT NULL, `value2` REAL, " +
+                        "`unit` TEXT NOT NULL, `recordedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "`outOfLimit` INTEGER NOT NULL, FOREIGN KEY(`userId`) REFERENCES `users`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_vital_signs_userId` ON `vital_signs` (`userId`)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_vital_signs_userId_recordedAt` " +
+                        "ON `vital_signs` (`userId`, `recordedAt`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vital_limits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`userId` INTEGER NOT NULL, `type` TEXT NOT NULL, `min1` REAL NOT NULL, `max1` REAL NOT NULL, " +
+                        "`min2` REAL, `max2` REAL, FOREIGN KEY(`userId`) REFERENCES `users`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_vital_limits_userId` ON `vital_limits` (`userId`)")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_vital_limits_userId_type` " +
+                        "ON `vital_limits` (`userId`, `type`)"
+                )
+            }
+        }
+
+        /** Every supported upgrade step, in order. Production and migration tests use this list. */
+        val MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            MIGRATION_7_8, MIGRATION_8_9
+        )
+
         val MEDICINE_TYPE_SEED = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) = seedMedicineTypes(db)
         }
@@ -279,10 +321,7 @@ internal abstract class PhmsDatabase : RoomDatabase() {
                 context.applicationContext,
                 PhmsDatabase::class.java,
                 NAME
-            ).addMigrations(
-                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-                MIGRATION_7_8
-            ).addCallback(MEDICINE_TYPE_SEED).build().also { instance = it }
+            ).addMigrations(*MIGRATIONS).addCallback(MEDICINE_TYPE_SEED).build().also { instance = it }
         }
     }
 }

@@ -49,7 +49,14 @@ internal object AlertPresentation {
                 val classified = if (event.classification.lifeThreateningPerSource) {
                     " The source classifies it as life-threatening."
                 } else ""
-                Triple("Medication conflict", "An interaction data source reported a conflict between two of your medications.$classified",
+                val source = if (event.classification.source == DemoInteractionSource.ref) {
+                    "${DemoInteractionSource.DISPLAY_NAME} (demonstration data, not a medical reference)"
+                } else "An interaction data source"
+                val moment = when (event.trigger) {
+                    is ConflictTrigger.AtScheduling -> "when a medicine was scheduled"
+                    is ConflictTrigger.AtDoseTime -> "at a scheduled dose time"
+                }
+                Triple("Medication conflict", "$source reported a conflict between two of your medications $moment.$classified",
                     "Checked: $time")
             }
         }

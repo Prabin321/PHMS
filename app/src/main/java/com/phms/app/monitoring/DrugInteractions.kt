@@ -132,13 +132,19 @@ internal class InteractionCheck(
     /** The source could not answer for these pairs. */
     val unavailable: List<MedicationId>
 ) {
+    /**
+     * Precedence, highest first: [UNAVAILABLE] (the check is incomplete, whatever else was found),
+     * then [LIFE_THREATENING_LISTED], [LISTED], [INCOMPLETE] and [NONE_LISTED]. Findings obtained
+     * before an unavailable answer are kept in [findings] and shown; they never make an incomplete
+     * check usable.
+     */
     enum class Outcome {
+        /** The source could not answer for at least one pair; the check is incomplete. */
+        UNAVAILABLE,
         /** At least one pair is listed by the source as life-threatening. */
         LIFE_THREATENING_LISTED,
         /** At least one pair is listed, none as life-threatening. */
         LISTED,
-        /** The source could not answer for at least one pair; nothing can be concluded. */
-        UNAVAILABLE,
         /** Nothing listed, but at least one medicine is unknown to the source; not fully checked. */
         INCOMPLETE,
         /** Every pair was checked and none is listed in this source. Not a statement of safety. */
@@ -149,9 +155,9 @@ internal class InteractionCheck(
 
     val outcome: Outcome
         get() = when {
+            unavailable.isNotEmpty() -> Outcome.UNAVAILABLE
             lifeThreatening.isNotEmpty() -> Outcome.LIFE_THREATENING_LISTED
             findings.isNotEmpty() -> Outcome.LISTED
-            unavailable.isNotEmpty() -> Outcome.UNAVAILABLE
             unknown.isNotEmpty() -> Outcome.INCOMPLETE
             else -> Outcome.NONE_LISTED
         }

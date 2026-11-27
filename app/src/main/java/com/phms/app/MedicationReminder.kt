@@ -16,10 +16,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.phms.app.data.CareRecord
+import com.phms.app.data.DoseInteractionChecks
 import com.phms.app.data.MedicationDoses
 import com.phms.app.data.MedicationReminderPolicy
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.ReminderSchedule
+import com.phms.app.monitoring.DemoInteractionSource
+import com.phms.app.monitoring.InteractionSource
 import com.phms.app.monitoring.MonitoringWork
 import com.phms.app.monitoring.OwnerNotifications
 import kotlinx.coroutines.CancellationException
@@ -87,8 +90,11 @@ internal class MedicationReminderEngine(
     /** Called after a missed-dose transition committed (wakes the Monitoring delivery worker). */
     private val onMonitoringEvent: () -> Unit = {},
     /** Test seam: runs after the reservation is saved, before the final recheck (crashes, races). */
-    private val afterReservation: suspend (doseId: Long) -> Unit = {}
+    private val afterReservation: suspend (doseId: Long) -> Unit = {},
+    /** MON-002 interaction data (demonstration only); replaceable. */
+    interactions: InteractionSource = DemoInteractionSource
 ) {
+    private val doseChecks = DoseInteractionChecks(database, interactions)
     enum class Outcome {
         GONE, NOT_OPEN, MALFORMED, NOT_YET, RACED, WAITING_FOR_NOTIFICATIONS,
         REMINDED, NOT_POSTED_BLOCKED, NOT_POSTED_FAILED, MISSED, OVERDUE
@@ -97,17 +103,19 @@ internal class MedicationReminderEngine(
     private val dao = database.careDao()
 
     suspend fun fire(doseId: Long): Outcome {
-        val record = dao.byId(doseId)
-        if (record == null || record.kind != MedicationDoses.KIND || database.userDao().findById(record.userId) == null) {
+        val found = dao.byId(doseId)
+        if (found == null || found.kind != MedicationDoses.KIND || database.userDao().findById(found.userId) == null) {
             notifier.cancel(doseId) // Account deleted, or not a dose: nothing more ever happens for it.
             return Outcome.GONE
         }
+        val now = nowMillis()
+        runDoseCheck(doseId, now) // MON-001 -> MON-002: durable, in any status, before and independent of any notification.
+        val record = dao.byId(doseId) ?: run { notifier.cancel(doseId); return Outcome.GONE } // Re-read: the check may have updated it.
         if (record.status != MedicationDoses.RECORDED) {
             notifier.cancel(doseId)
             return Outcome.NOT_OPEN
         }
         val schedule = ReminderSchedule.decode(record.details) ?: return Outcome.MALFORMED // Kept for manual review; never reminded.
-        val now = nowMillis()
         if (now < record.created) return arm(doseId, record.created, Outcome.NOT_YET)
         val last = schedule.lastReminderAt
         val nextReminderAt = last?.let { MedicationReminderPolicy.plus(it, intervalMillis) }
@@ -158,6 +166,34 @@ internal class MedicationReminderEngine(
                 arm(doseId, MedicationReminderPolicy.plus(now, MedicationReminderPolicy.BLOCKED_RECHECK_MILLIS), Outcome.NOT_POSTED_BLOCKED)
             ReminderPost.Failed -> Outcome.NOT_POSTED_FAILED // Retried at the alarm armed in step 1.
         }
+    }
+
+    /**
+     * The dose's durable MON-001 / MON-002 check ([DoseInteractionChecks]). It never blocks the
+     * reminder lifecycle: a storage failure leaves the check pending in the row (retried by the next
+     * callback or the sweep) and is logged without ids or names.
+     */
+    private suspend fun runDoseCheck(doseId: Long, now: Long) {
+        val recorded = try {
+            doseChecks.run(doseId, now).recorded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            MedicationReminders.logFailure()
+            0
+        }
+        if (recorded > 0) onMonitoringEvent()
+    }
+
+    /**
+     * Recovery of every due dose-time check of every account, whatever the dose's status (it may
+     * have been taken or missed before its alarm ran). Runs at app start, after boot and from the
+     * periodic background worker. Idempotent. Returns how many conflict events it recorded.
+     */
+    suspend fun sweepDoseChecks(): Int {
+        val recorded = doseChecks.sweep(nowMillis())
+        if (recorded > 0) onMonitoringEvent()
+        return recorded
     }
 
     private fun arm(doseId: Long, at: Long, outcome: Outcome): Outcome {
@@ -252,6 +288,7 @@ internal object MedicationReminders {
             val engine = engine(context)
             engine.rearmAll()
             engine.reconcile()
+            engine.sweepDoseChecks()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
@@ -340,7 +377,10 @@ class MedicationReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val engine = MedicationReminders.engine(app)
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED) engine.rearmAll() else if (doseId != null) engine.fire(doseId)
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                    engine.rearmAll()
+                    engine.sweepDoseChecks()
+                } else if (doseId != null) engine.fire(doseId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

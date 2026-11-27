@@ -30,6 +30,7 @@ A reproducible, roughly 15-minute walkthrough of the integrated Vital Signs, Mon
 | 8 | Medication → Record taken | Status "Taken (self-reported)"; **no** alert is added; no further reminders |
 | 9 | Add `Demo Medicine B (fictional)` the same way → Record missed | Status "Missed (self-reported)" |
 | 10 | Alerts | One "Missed dose: A scheduled dose was recorded as missed." alert, without the medicine name; a PHMS notification follows (best effort) |
+| 10a | Add `Warfarin` (from the medicine types), then add `Aspirin` | The "Interaction check (demonstration only)" dialog: "With Warfarin: listed as LIFE-THREATENING in the demonstration data", the PHMS demo interactions v1 disclosure, and "Verify only acknowledges this PHMS demonstration warning. It is not medical clearance…". **Cancel** saves nothing. **Verify and save** saves it; Alerts gains one "Medication conflict" alert naming the demonstration source (no medicine names), and a generic notification follows (best effort). |
 | 11 | Communication | Dr. Demo Fictional listed; the missed-dose and vital alerts listed by generic title; "Nothing is sent automatically, delivery is not confirmed…" |
 | 12 | Communication → Email Dr. Demo Fictional → back | The device's e-mail app opens (a hand-off). History shows "Composer opened (not confirmed sent)". **Nothing is sent by PHMS.** |
 | 13 | Logout → sign in as Demo Bob → Alerts, Medication, Communication | No alerts, no doses, no doctors: none of Alice's data |
@@ -49,7 +50,7 @@ A reproducible, roughly 15-minute walkthrough of the integrated Vital Signs, Mon
 
 - **No automatic SMS or e-mail, and no designee delivery** (MON-002, MON-003 and MON-004 designee parts, COMM-001 "Message sent", COMM-005). Opening a composer is not delivery.
 - **No emergency contacts or designee opt-in:** doctors are not designees (COMM-003 for emergency contacts).
-- **No drug-interaction or safety check** (MED-002, MON-002, and the MON-001 conflict check). The app shows a disclaimer instead.
+- **No clinical interaction checking:** the check (MED-002, MON-001, MON-002) uses four demonstration pairs only. Verify is a provisional acknowledgment, not medical clearance.
 - **No prescription-complete state** (MED-004) and no received doctor replies (COMM-002; replies are entered by hand).
 - **The reminder omits the user's name**, which MED-003 asks for (a team decision under the privacy rule).
 

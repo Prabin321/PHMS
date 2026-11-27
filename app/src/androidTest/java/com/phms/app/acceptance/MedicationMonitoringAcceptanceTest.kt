@@ -71,8 +71,9 @@ class MedicationMonitoringAcceptanceTest {
         compose.onNode(hasSetTextAction() and hasText("Prescribed dosage (as recorded)")).performTextInput("1 tablet (fictional)")
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithText("Review and save").performScrollTo().performClick()
-        compose.waitFor("Verify record and save")
-        compose.onNodeWithText("Verify record and save").performClick()
+        compose.waitUntil(10_000) { compose.has(com.phms.app.SAVE_SCHEDULE) || compose.has(com.phms.app.VERIFY_AND_SAVE) }
+        assertTrue(compose.has(com.phms.app.INTERACTION_REVIEW_TITLE) && compose.has("PHMS demo interactions v1"))
+        compose.onNodeWithText(if (compose.has(com.phms.app.SAVE_SCHEDULE)) com.phms.app.SAVE_SCHEDULE else com.phms.app.VERIFY_AND_SAVE).performClick()
         compose.waitFor("Schedule saved")
     }
 

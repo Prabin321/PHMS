@@ -1,0 +1,5 @@
+date: 2026-11-27T08:03:03Z
+device: sdk_gphone16k_arm64, API 37
+branch: feature/drug-interactions-stage2, uncommitted changes over 99b17c7dedb084350d2b704cc9bbacc8e4cdbadf
+app APK sha256: 1018a470fb62f88fbc76fc37456ff30ad5c06f4cfa98d32a68a375b1cdd97d1a
+com.phms.app installed before run: no

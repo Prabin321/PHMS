@@ -2,6 +2,12 @@ package com.phms.app.data
 
 import androidx.room.withTransaction
 import com.phms.app.monitoring.AuthorizedDesignees
+import com.phms.app.monitoring.ConflictTrigger
+import com.phms.app.monitoring.DemoInteractionSource
+import com.phms.app.monitoring.InteractionSource
+import com.phms.app.monitoring.MedicationId
+import com.phms.app.monitoring.MedicationName
+import com.phms.app.monitoring.MonitoringEventWriter
 import com.phms.app.monitoring.EventDeliveryPlan
 import com.phms.app.monitoring.MonitoringEvent
 import com.phms.app.session.SessionBinding
@@ -46,7 +52,11 @@ internal data class ReminderSchedule(
     val lastReminderAt: Long? = null,
     val reservation: String? = null,
     val reservedAt: Long? = null,
-    val series: Long? = null
+    val series: Long? = null,
+    /** When the owner acknowledged a PHMS demonstration interaction warning to schedule this medication (provisional Verify). */
+    val interactionAcknowledgedAt: Long? = null,
+    /** MON-001 / MON-002: this dose's dose-time interaction check (null on rows written before it existed). */
+    val doseCheck: DoseCheck? = null
 ) {
     fun encode(): String = JSONObject().put("dosage", dosage).put("frequency", frequency).put("time", time.toString())
         .put("start", start.toString()).put("end", end.toString()).put("reminders", remindersSent)
@@ -55,10 +65,19 @@ internal data class ReminderSchedule(
             reservation?.let { put("reservation", it) }
             reservedAt?.let { put("reservedAt", it) }
             series?.let { put("series", it) }
+            interactionAcknowledgedAt?.let { put("interactionAck", it) }
+            when (val check = doseCheck) {
+                null -> Unit
+                DoseCheck.Pending -> put("doseCheck", "pending")
+                is DoseCheck.Failed -> put("doseCheck", "failed").put("doseCheckAttempts", check.attempts)
+                    .put("doseCheckAt", check.lastAt).put("doseCheckRetryAt", check.retryAt)
+                is DoseCheck.Checked -> put("doseCheck", "checked").put("doseCheckAt", check.at)
+            }
         }.toString()
 
-    /** The same schedule with no reminder state (for a successor dose); the series is kept. */
-    fun fresh(): ReminderSchedule = copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null)
+    /** The same schedule with no reminder state (for a successor dose); the series is kept; its own dose-time check is pending. */
+    fun fresh(): ReminderSchedule =
+        copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null, doseCheck = DoseCheck.Pending)
 
     fun at(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Long = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
 
@@ -100,7 +119,9 @@ internal data class ReminderSchedule(
                 if (j.has("lastReminder")) j.getLong("lastReminder") else null,
                 if (j.has("reservation")) j.getString("reservation") else null,
                 if (j.has("reservedAt")) j.getLong("reservedAt") else null,
-                if (j.has("series")) j.getLong("series") else null
+                if (j.has("series")) j.getLong("series") else null,
+                if (j.has("interactionAck")) j.getLong("interactionAck") else null,
+                decodeDoseCheck(j)
             ).also {
                 require((it.series ?: 1) > 0)
                 require(it.remindersSent >= 0 && (it.lastReminderAt ?: 0) >= 0)
@@ -130,6 +151,44 @@ internal object MedicationReminderPolicy {
 
     /** Overflow-safe `at + delta` for non-negative deltas. */
     fun plus(at: Long, delta: Long): Long = if (at > Long.MAX_VALUE - delta) Long.MAX_VALUE else at + delta
+}
+
+/**
+ * Durable state of one dose's MON-001 / MON-002 dose-time interaction check, independent of the
+ * dose's reminder status (it survives Taken, Missed and Overdue). "Not yet due" is derived from the
+ * dose time. [Checked] means the source answered every comparison; it is NOT a safety statement.
+ */
+internal sealed interface DoseCheck {
+    /** Required and not yet performed. */
+    data object Pending : DoseCheck
+
+    /** The last attempt could not complete (the source was unavailable for at least one comparison). */
+    data class Failed(val attempts: Int, val lastAt: Long, val retryAt: Long) : DoseCheck {
+        init {
+            require(attempts >= 1 && lastAt > 0 && retryAt >= lastAt) { "Invalid failed check" }
+        }
+    }
+
+    /** Completed at [at]: every comparison was answered (listed, not listed or unknown medicine). */
+    data class Checked(val at: Long) : DoseCheck {
+        init {
+            require(at > 0) { "Invalid check time" }
+        }
+    }
+}
+
+/** Strict: an unknown state or a missing field makes the whole schedule malformed (never guessed). */
+private fun decodeDoseCheck(j: JSONObject): DoseCheck? {
+    if (!j.has("doseCheck")) {
+        require(!j.has("doseCheckAttempts") && !j.has("doseCheckAt") && !j.has("doseCheckRetryAt")) { "Stray dose-check fields" }
+        return null
+    }
+    return when (j.getString("doseCheck")) {
+        "pending" -> DoseCheck.Pending.also { require(!j.has("doseCheckAttempts") && !j.has("doseCheckAt") && !j.has("doseCheckRetryAt")) }
+        "failed" -> DoseCheck.Failed(j.getInt("doseCheckAttempts"), j.getLong("doseCheckAt"), j.getLong("doseCheckRetryAt"))
+        "checked" -> DoseCheck.Checked(j.getLong("doseCheckAt")).also { require(!j.has("doseCheckAttempts") && !j.has("doseCheckRetryAt")) }
+        else -> throw IllegalArgumentException("Unknown dose-check state")
+    }
 }
 
 internal object MedicationDoses {
@@ -203,9 +262,14 @@ internal object MedicationDoses {
  * session-tagged snapshots for a SessionDisplay, and every write re-checks the session before and
  * at the end of its transaction (the authorization point), always scoped to [userId].
  */
-internal class MedicationRepository(private val database: PhmsDatabase, private val session: SessionBinding) {
+internal class MedicationRepository(
+    private val database: PhmsDatabase,
+    private val session: SessionBinding,
+    private val interactions: InteractionSource = DemoInteractionSource
+) {
     val userId: Long get() = session.userId
     private val dao = database.careDao()
+    private val checker = MedicationInteractionChecker(interactions)
 
     fun isSessionCurrent(): Boolean = session.isCurrent()
 
@@ -217,12 +281,77 @@ internal class MedicationRepository(private val database: PhmsDatabase, private 
 
     fun observeMedicineTypes(): Flow<SessionSnapshot<List<MedicineTypeOption>>> = session.observe(database.medicineTypeDao().observeAvailable(userId))
 
-    /** Saves a new scheduled dose for this account; returns it with its id. */
-    suspend fun addDose(name: String, schedule: ReminderSchedule, firstAt: Long): CareRecord = authorizedWrite {
-        require(name.isNotBlank() && firstAt > 0) { "Invalid dose" }
-        val record = CareRecord(userId = userId, kind = MedicationDoses.KIND, title = name.trim(), details = schedule.encode(),
-            status = MedicationDoses.RECORDED, created = firstAt)
-        record.copy(id = dao.insert(record))
+    /**
+     * MED-002 step 1: checks a proposed medicine against this account's active medication series
+     * in the demonstration data, without saving anything. The returned review is what the user is
+     * shown and must be passed back to [scheduleDose].
+     */
+    suspend fun reviewInteractions(name: String): InteractionReview {
+        session.requireCurrent()
+        val review = InteractionReview.of(checker, userId, name, dao.openDoses(userId))
+        session.requireCurrent()
+        return review
+    }
+
+    sealed interface ScheduleResult {
+        /** Saved and scheduled; [conflictAlerts] life-threatening demo conflicts were sent to Monitoring. */
+        data class Scheduled(val dose: CareRecord, val conflictAlerts: Int) : ScheduleResult
+        /** The account's medications changed since [review]; nothing was saved. Show [current] instead. */
+        data class InteractionsChanged(val current: InteractionReview) : ScheduleResult
+        /** The review needs the owner's acknowledgment (Verify) and none was given; nothing was saved. */
+        data class NeedsAcknowledgment(val review: InteractionReview) : ScheduleResult
+        /** The check could not be completed; under the provisional policy nothing is saved. */
+        data class CheckUnavailable(val review: InteractionReview) : ScheduleResult
+    }
+
+    private class Abort(val result: ScheduleResult) : RuntimeException()
+
+    /**
+     * MED-001 / MED-002 step 2: saves the medicine only if the interaction check, repeated inside
+     * this authorized transaction, still matches the [review] the user saw (otherwise nothing is
+     * saved and the current review is returned), and only as [InteractionPolicy] allows:
+     * [acknowledged] is the owner's Verify of a demonstration warning, not medical clearance.
+     * Listed life-threatening demo conflicts become MedicationConflict events (AtScheduling the new
+     * series) recorded through [MonitoringRecorder] in the same transaction, so the medicine and
+     * its alerts commit or roll back together. The final session check stays the authorization point.
+     */
+    suspend fun scheduleDose(
+        name: String, schedule: ReminderSchedule, firstAt: Long, review: InteractionReview, acknowledged: Boolean, nowMillis: Long
+    ): ScheduleResult {
+        require(name.isNotBlank() && firstAt > 0 && nowMillis > 0) { "Invalid dose" }
+        session.requireCurrent()
+        return try {
+            database.withTransaction {
+                session.requireCurrent()
+                val open = dao.openDoses(userId)
+                val current = InteractionReview.of(checker, userId, name, open)
+                if (!current.sameDecisionAs(review)) throw Abort(ScheduleResult.InteractionsChanged(current))
+                when (InteractionPolicy.decide(current)) {
+                    InteractionPolicy.Decision.SAVE -> Unit
+                    InteractionPolicy.Decision.SAVE_AFTER_ACKNOWLEDGMENT ->
+                        if (!acknowledged) throw Abort(ScheduleResult.NeedsAcknowledgment(current))
+                    InteractionPolicy.Decision.DO_NOT_SAVE -> throw Abort(ScheduleResult.CheckUnavailable(current))
+                }
+                val acknowledgedAt = if (InteractionPolicy.decide(current) == InteractionPolicy.Decision.SAVE_AFTER_ACKNOWLEDGMENT) nowMillis else null
+                // Its own dose-time check (MON-001 / MON-002) is pending from the start.
+                val stored = schedule.copy(interactionAcknowledgedAt = acknowledgedAt, doseCheck = DoseCheck.Pending)
+                val record = CareRecord(userId = userId, kind = MedicationDoses.KIND, title = name.trim(), details = stored.encode(),
+                    status = MedicationDoses.RECORDED, created = firstAt)
+                val saved = record.copy(id = dao.insert(record))
+                // The one authoritative evaluation is `current` (validated against the review above);
+                // its findings are re-keyed to the real series id. The source is not queried again.
+                var alerts = 0
+                for (finding in current.lifeThreateningFindingsFor(saved.id)) {
+                    val event = finding.toEvent(userId, ConflictTrigger.AtScheduling(MedicationId(saved.id)), nowMillis, nowMillis)
+                    if (MonitoringRecorder.recordInTransaction(database, EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(userId))) ==
+                        MonitoringEventWriter.RecordResult.RECORDED) alerts++
+                }
+                session.requireCurrent() // Throwing here rolls the medicine and its alerts back.
+                ScheduleResult.Scheduled(saved, alerts)
+            }
+        } catch (abort: Abort) {
+            abort.result
+        }
     }
 
     suspend fun markTaken(id: Long, nowMillis: Long): MedicationDoses.Finish = finish(id, MedicationDoses.TAKEN_SELF_REPORTED, nowMillis)

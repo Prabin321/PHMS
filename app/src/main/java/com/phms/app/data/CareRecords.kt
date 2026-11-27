@@ -24,6 +24,30 @@ internal interface CareDao {
     @Query("UPDATE care_records SET status = :status WHERE id = :id AND userId = :userId AND kind = 'medication' AND status = 'Recorded'")
     suspend fun status(id: Long, userId: Long, status: String): Int
 
+    /** [userId]'s open (Recorded) medication doses: the account's active medication series. */
+    @Query("SELECT * FROM care_records WHERE userId = :userId AND kind = 'medication' AND status = 'Recorded' ORDER BY id")
+    suspend fun openDoses(userId: Long): List<CareRecord>
+
+    /**
+     * Dose-time interaction check (MON-001 / MON-002): compare-and-set on a dose's schedule JSON in
+     * ANY status, because the check must survive Taken, Missed and Overdue. Owner and kind are fixed.
+     */
+    @Query("UPDATE care_records SET details = :details WHERE id = :id AND kind = 'medication' AND details = :expected")
+    suspend fun updateDoseCheck(id: Long, expected: String, details: String): Int
+
+    /**
+     * Doses of every account that may still need their dose-time check, due by [now], by id after
+     * [afterId]: an explicit pending or failed state, or a legacy open dose with no state. Each row is
+     * then decoded strictly; this filter only narrows the scan.
+     */
+    @Query("""
+        SELECT * FROM care_records WHERE kind = 'medication' AND created <= :now AND id > :afterId
+          AND (details LIKE '%"doseCheck":"pending"%' OR details LIKE '%"doseCheck":"failed"%'
+               OR (status = 'Recorded' AND details NOT LIKE '%"doseCheck"%'))
+        ORDER BY id LIMIT :limit
+    """)
+    suspend fun doseCheckCandidates(now: Long, afterId: Long, limit: Int): List<CareRecord>
+
     /** Background reminders only: the row by id, whose persisted [CareRecord.userId] is the owner. */
     @Query("SELECT * FROM care_records WHERE id = :id")
     suspend fun byId(id: Long): CareRecord?

@@ -130,7 +130,8 @@ class MedicationCommunicationScreenTest {
         compose.onNode(androidx.compose.ui.test.hasSetTextAction() and hasText("Prescribed dosage (as recorded)")).performTextInput("1 tablet")
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithText("Review and save").performScrollTo().performClick()
-        compose.onNodeWithText("Verify record and save").performClick()
+        compose.waitUntil(5_000) { has(SAVE_SCHEDULE) } // The only medicine: nothing to compare.
+        compose.onNodeWithText(SAVE_SCHEDULE).performClick()
         compose.waitUntil(5_000) { has(MEDICATION_SAVED_REMINDER_PENDING) }
         assertTrue(!has(MEDICATION_SAVE_FAILED)) // The commit succeeded: never "could not save".
         assertTrue(!has("Review and save")) // The form is closed, so the same dose is not saved twice.

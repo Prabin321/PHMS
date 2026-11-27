@@ -1361,3 +1361,146 @@ It never contains measured values, units, limits, medicine names, interaction de
   - event keys and logs without names.
 - **JVM `MedicationInteractionCheckerTest` (6):** series fallback and validation; duplicate doses of one series; same-named distinct series; account separation; checking an existing dose; an unavailable source; redaction.
 - **Instrumented `MedicationSeriesTest` (3):** JSON round trip and compatibility with Mark's and the integration formats; series propagation through real successor doses, including a pre-existing row; active series read from real rows (finished, malformed and other accounts' rows excluded).
+
+## Drug interactions, Stage 2: scheduling and dose-time integration (`feature/drug-interactions-stage2`, from `99b17c7`)
+
+**Status.** The Stage 1 demonstration engine is now wired into MED-002 scheduling and MON-001 / MON-002 dose time. **This is not clinical decision support.** The only data is "PHMS demo interactions v1", the four example pairs of §3.2 (demonstration fixtures, not a medical reference). MED-002, MON-001 and MON-002 remain **incomplete and unticked**:
+- the Verify policy and data source still await team approval;
+- MON-002 / COMM-005 designee delivery does not exist.
+
+Room v11 is unchanged (no entity, migration or `11.json` change; one DAO query, `CareDao.openDoses`, was added).
+
+**Scheduling (MED-002).**
+1. **Review:** "Review and save" calls `MedicationRepository.reviewInteractions(name)`, an authorized read. It compares the proposed medicine with the account's other active series (`openDoses`, Stage 1 series identity) through the demo source, and writes nothing.
+2. **Dialog:** "Interaction check (demonstration only)" names the source and its disclosure, then shows:
+   - each listed pair with the owner's other medicine name (in-app only) and its demo classification (LIFE-THREATENING or moderate);
+   - medicines the data cannot assess;
+   - same-named schedules;
+   - "No interaction is listed in the demonstration data … This does not mean the combination is safe." when nothing is listed;
+   - when the check could not be completed, a message and no save button.
+3. **Choices:** **Cancel saves nothing.** The confirm button is "Save schedule" (nothing listed) or "Verify and save" (acknowledgment required), with the line "Verify only acknowledges this PHMS demonstration warning. It is not medical clearance…".
+4. **Save:** `MedicationRepository.scheduleDose(…, review, acknowledged)` runs in one authorized transaction:
+   - **revalidates:** it re-runs the check on current data; if anything the owner decided on changed (another series, a result, the source entry, or the candidate name), nothing is saved and `InteractionsChanged` returns the new review;
+   - **applies `InteractionPolicy`** (provisional, below);
+   - **saves the medicine**, recording `interactionAck` in its schedule JSON when acknowledged;
+   - **records alerts:** each listed **life-threatening** pair becomes `MedicationConflict(AtScheduling(new series))`, recorded through `MonitoringRecorder` (alert plus owner delivery) in the same transaction;
+   - **authorizes last:** the final session check remains the authorization point. A failure or late logout rolls the medicine and its alerts back.
+5. **After commit:** alarm scheduling and its recovery work as before, and the Monitoring worker is woken if an alert was recorded.
+
+**Provisional `InteractionPolicy` (team decision pending; one place to change).**
+
+| Outcome | Decision |
+| --- | --- |
+| `NONE_LISTED` | Save |
+| `LISTED` (moderate), `LIFE_THREATENING_LISTED`, `INCOMPLETE` (unknown medicine) | Save only after Verify |
+| `UNAVAILABLE` | Do not save; never bypassed, even when acknowledged |
+
+**Verify** is the SRA's button ("the user must verify the medicine (clear the issue)"). In PHMS it means only that the owner acknowledged a demonstration warning: never medical clearance, and PHMS never calls a medicine safe. Moderate pairs need Verify but are not sent to Monitoring (MED-002 sends life-threatening conflicts only).
+
+**Dose time (MON-001 → MON-002).**
+- **When:** `MedicationReminderEngine.fire` runs `recordDoseTimeConflicts` once a dose is due (at or after its time), before and independent of any notification logic, so it also runs while notifications are blocked.
+- **How:** in one transaction it re-reads the dose and the owner's open doses (owner from the stored row; no session), compares the dose's series with the owner's other series, and records each listed life-threatening pair as `MedicationConflict(AtDoseTime(dose))` through `MonitoringRecorder`.
+- **Idempotent:** the key `v1:conflict:dose:{dose}:pair:{low}-{high}` and the unique (owner, event key) index make repeated, concurrent or restarted callbacks record each pair once per dose.
+- **Reminders continue:** a failure is logged (no ids or names) and retried on the next callback, and the reminder lifecycle continues, including the five-accepted-reminder accounting (`phases.md`: conflict checks must not suppress missed-dose handling).
+- **Frequency:** per the SRA, a persistent life-threatening pair is alerted at each dose of each series. Whether to limit repeats is a team decision.
+
+**Persistence and display (existing tables).**
+- **Columns:** `MonitoringRowMapper` persists `MEDICATION_CONFLICT` with:
+  - `sourceId` = the trigger id (series id at scheduling, dose id at dose time), `sourceRevision` = 0;
+  - `sourceCode` = `source/version/entry` (`/` cannot occur in a token);
+  - pair and trigger in the event key; the life-threatening flag as urgency (`URGENT`).
+- **Strict decoding:** the source must be known (the demo source), the entry must exist with the same classification, urgency must match, the trigger id must match the key, the pair must be canonical, and the key must round-trip. Anything else is malformed: hidden, its delivery quarantined, never sent.
+- **Alerts screen:** "Medication conflict: PHMS demo interactions v1 (demonstration data, not a medical reference) reported a conflict between two of your medications when a medicine was scheduled / at a scheduled dose time. The source classifies it as life-threatening." No medicine names.
+- **Notification:** owner-local delivery uses the existing worker, generic text, permission handling and 24-hour expiry.
+
+**Designees.** MON-002 says the system "notifies the individual **or** designees" (SRA wording; `requirements.md` says "and"). No designee delivery exists: plans use `AuthorizedDesignees.none`, and no SMS or e-mail is sent.
+
+**Tests.**
+- **JVM `ConflictAlertMapperTest` (3):** round trip for both triggers with stable ids only; 12 malformed or unverifiable rows rejected and foreign sources not persistable; Alerts wording naming the demo source.
+- **Instrumented `MedicationInteractionIntegrationTest` (13):**
+  - every demo pair in both orders at scheduling;
+  - Verify saving life-threatening pairs atomically with an alert and delivery; no save without acknowledgment, and none on Cancel;
+  - moderate pairs needing Verify without an alert;
+  - none-listed saved directly;
+  - unknown medicines needing acknowledgment, and an unavailable source never saving;
+  - revalidation when medicines change while the dialog is open;
+  - rollback on a failed alert insert and on a late logout;
+  - account separation, ended and replaced sessions;
+  - the dose-time event with the reminder still posting and counting;
+  - idempotence over concurrent and repeated callbacks;
+  - the dose-time check while notifications are blocked, with owner isolation;
+  - conflict deliveries waiting while permission is denied, then posted generically;
+  - account-deletion cleanup.
+- **`MedicationInteractionScreenTest` (2):** the review on the real screen (classification, source, Verify meaning; Cancel saves nothing; Verify saves and alerts; the Alerts screen without names); an unavailable check offering no save button.
+- **Existing tests:** they now schedule through the checked path (`scheduleAcknowledged` test helper; production has no unchecked save).
+
+**Team decisions outstanding.**
+- the Verify policy, including for moderate pairs and unknown medicines;
+- whether an unavailable source should block;
+- the in-code demo source versus the §3.2 table;
+- the four fixtures and their labels;
+- repeated dose-time alerts for persistent pairs;
+- MON-002 "or" versus "and" designees;
+- whether names must be chosen from the catalog for checking.
+
+### Stage 2 corrections after the Codex review
+
+- **Unavailable always wins (HIGH 1).**
+  - **Precedence:** `InteractionCheck.Outcome` precedence is now explicit: `UNAVAILABLE` > `LIFE_THREATENING_LISTED` > `LISTED` > `INCOMPLETE` > `NONE_LISTED`. A single unavailable comparison makes the whole check unavailable, whatever else was found.
+  - **Dialog:** it still shows the findings obtained and lists "Could not be checked right now: …", with the demonstration disclaimer. It offers **no** "Save schedule" or "Verify and save", only Cancel and "Check again" (a fresh review).
+  - **Enforcement:** `scheduleDose` enforces the same rule inside the authorized transaction, independently of the UI (`CheckUnavailable`, even when acknowledged).
+- **One authoritative evaluation in the save (HIGH 2).**
+  - **One lookup round:** `scheduleDose` performs exactly one interaction evaluation inside the transaction and compares it with the displayed review: every other series' result, the source entries and classifications, the unavailable and unknown sets, and the candidate name. A stale approval returns `InteractionsChanged` and saves nothing.
+  - **Same findings for alerts:** after the insert, the validated findings are re-keyed to the new series id (`InteractionReview.lifeThreateningFindingsFor`, canonical pair order) and recorded through `MonitoringRecorder` in the same transaction. **The source is not queried again.**
+- **Durable dose-time checks (HIGH 3), no schema change.**
+  - **State:** each dose's MON-001 / MON-002 check lives in its schedule JSON (`DoseCheck`):
+    - `pending` (required, not yet performed);
+    - `failed` (attempts, last attempt, retry time: some comparison was unavailable);
+    - `checked` (every comparison answered; **not** a safety statement).
+
+    "Not yet due" is derived from the dose time.
+  - **Why it can't be lost:** the JSON outlives the reminder status, because finishing a dose changes only `status`, and dose rows are deleted only with their account.
+  - **Writes:** the check changes only through a compare-and-set that, unlike reminder writes, does not require `Recorded` (`CareDao.updateDoseCheck`). It changes in the same transaction as the conflict events it records, so an alert-write failure rolls back and leaves the check pending, and a check is never marked done without its alerts.
+  - **New doses:** first doses and successors start `pending`.
+  - **Legacy rows:** rows without the field are pending if open, and not required if already finished (they pre-date checks).
+  - **Strict decoding:** unknown states or missing fields make the schedule malformed.
+- **Recovery.**
+  - **The runner:** `DoseInteractionChecks.run` is used by the reminder engine on every callback, in any dose status, before the reminder logic, which then re-reads the row.
+  - **The sweep:** `sweep` (paged by id, so waiting retries never hide due rows) runs at app start, after `BOOT_COMPLETED` and from the existing 15-minute WorkManager maintenance. A dose taken or missed before its first alarm is therefore still checked when due.
+  - **Retries:** unavailable results retry with backoff of 15 min doubling to 24 h, never a tight loop. Repeats are idempotent (event key dose + pair, unique index; the compare-and-set loser rolls back).
+  - **No new events after completion:** a `checked` dose is never checked again, so even a medicine added later produces no further event for that dose.
+  - **Lifecycle unchanged:** reminder counts, overdue handling and taken/missed transitions are unchanged.
+- **Writer and reader share one validation (MEDIUM).**
+  - **Shared check:** `MonitoringRowMapper.verifiedClassification` (known source, existing entry, the entry's own classification) is used by both the conflict writer and the decoder.
+  - **Before insert:** the writer rejects an unknown entry or a mismatched classification before any alert or delivery is inserted, and urgency is derived from the validated classification.
+  - **Result:** nothing malformed is committed and then quarantined.
+- **Device evidence:** `docs/verification/dose-check-recovery/`. Two conflicting demo doses were committed (one taken before its time) with no alarm; a later app start's sweep completed both checks with one dose-time alert, and a restart added nothing. A real reboot was not tested.
+
+**Current policies, unchanged and awaiting team agreement.**
+- **Active series:** the owner's medication series that have an **open** (`Recorded`) dose at the moment a check runs. Several open doses of one series count once.
+  - **Future scheduled medicines:** a medicine whose next dose is in the future is active (its series has an open dose).
+  - **Completed series:** a series with no open dose (taken, missed or overdue, and no successor) is not active.
+  - **Dose time:** a dose's check compares against the series active **when the check runs**. A delayed check (for example after a dose was taken early, or when the device was off) uses the active set at that later time.
+- **Demonstration only:** the classifications are the four §3.2 demo fixtures, not clinical facts. "Checked" and "no interaction listed" never mean safe.
+- **Verify:** it acknowledges a demonstration warning; it is not medical clearance.
+- **MON-002 wording:** "notifies the individual **or** designees" (SRA) versus "and" (`requirements.md`) is unresolved.
+- **Data source:** the in-code demo source versus the planned `drug_interactions` table (§3.2) is unresolved.
+- **Designees:** automatic designee delivery (SMS, e-mail, `AlertSender`) is not implemented.
+
+**Tests added.**
+- **JVM `InteractionPrecedenceTest` (2):** life-threatening, moderate or unknown plus unavailable, and a fully unavailable source, all `UNAVAILABLE` with findings kept; the explicit precedence order.
+- **JVM `ConflictAlertMapperTest` (+2):** the writer rejecting unknown entries and mismatched classifications; every entry round-tripping with the right urgency; bounded backoff.
+- **`MedicationInteractionIntegrationTest` (+3):**
+  - partly unavailable checks never scheduling, with nothing written and findings kept;
+  - a retried review after the source returns;
+  - a changing source: a conflict introduced or removed between review and save is never accepted; exactly one lookup round inside the save; exactly the expected alert with the real series id.
+- **`DoseTimeCheckTest` (8):**
+  - pending → checked with no repeat;
+  - unavailable at dose time with backoff, then checked;
+  - an alert-write failure in the terminal (missed) callback leaving the check pending and the missed dose intact, then recovered;
+  - doses taken or missed before their first callback;
+  - interruption before and after the check, simulated reboot and the periodic worker;
+  - concurrent runners;
+  - ownership, legacy rows, strict decoding and account deletion;
+  - reminder accounting unchanged.
+- **`MedicationInteractionScreenTest` (+1):** a partly unavailable review showing the finding and the unchecked medicine, no save button, and saveable only after "Check again" succeeds.

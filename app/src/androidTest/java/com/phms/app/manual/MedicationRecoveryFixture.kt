@@ -8,6 +8,7 @@ import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.RegistrationInput
 import com.phms.app.data.RegistrationResult
 import com.phms.app.data.ReminderSchedule
+import com.phms.app.data.scheduleAcknowledged
 import com.phms.app.data.UserRepository
 import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionManager
@@ -48,7 +49,7 @@ class MedicationRecoveryFixture {
         val local = Instant.ofEpochMilli(dueAt).atZone(ZoneId.systemDefault())
         val schedule = ReminderSchedule("1 tablet", "Once", local.toLocalTime().withSecond(0).withNano(0), local.toLocalDate(), local.toLocalDate())
         val at = schedule.at(local.toLocalDate())
-        val dose = MedicationRepository(database, checkNotNull(SessionBinding.of(session, owner))).addDose("Fixture medicine", schedule, maxOf(at, System.currentTimeMillis() + 30_000))
+        val dose = MedicationRepository(database, checkNotNull(SessionBinding.of(session, owner))).scheduleAcknowledged("Fixture medicine", schedule, maxOf(at, System.currentTimeMillis() + 30_000))
         session.logout()
         // Deliberately no alarm: this is the gap between the commit and AlarmManager.
         state.writeText(JSONObject().put("doseId", dose.id).toString())

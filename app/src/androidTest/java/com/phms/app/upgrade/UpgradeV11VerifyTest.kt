@@ -11,6 +11,7 @@ import com.phms.app.data.MedicationRepository
 import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.ReminderSchedule
+import com.phms.app.data.scheduleAcknowledged
 import com.phms.app.data.RoomLoginStore
 import com.phms.app.data.VitalSignsRepository
 import com.phms.app.monitoring.AlertType
@@ -101,7 +102,7 @@ class UpgradeV11VerifyTest {
         // v11 works on the upgraded file: a missed dose records a MON-003 alert atomically.
         val medication = MedicationRepository(upgraded, binding)
         val schedule = ReminderSchedule("1 tablet", "Once", LocalTime.NOON, LocalDate.now(), LocalDate.now().plusDays(1))
-        val dose = medication.addDose("Upgrade Medicine", schedule, System.currentTimeMillis() + 60_000)
+        val dose = medication.scheduleAcknowledged("Upgrade Medicine", schedule, System.currentTimeMillis() + 60_000)
         assertTrue(medication.markMissed(dose.id, System.currentTimeMillis()) is MedicationDoses.Finish.Done)
         val withMissed = monitoring.observeAlerts().first().valueIfCurrent()!!
         assertEquals(3, withMissed.size)

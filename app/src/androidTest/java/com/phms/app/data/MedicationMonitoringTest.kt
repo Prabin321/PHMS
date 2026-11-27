@@ -240,7 +240,7 @@ class MedicationMonitoringTest {
         assertEquals(1, repository.observeDoses().first().valueIfCurrent()!!.size)
         signed.session.logout()
         assertThrows(IllegalStateException::class.java) { runBlocking { repository.markMissed(id, t0 + 1) } }
-        assertThrows(IllegalStateException::class.java) { runBlocking { repository.addDose("X", schedule(), t0) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { repository.scheduleAcknowledged("X", schedule(), t0) } }
         assertTrue(repository.observeDoses().toList().isEmpty())
         signed.session.login(alice) // The same account again: the old binding stays invalid.
         assertThrows(IllegalStateException::class.java) { runBlocking { repository.markTaken(id, t0 + 1) } }
@@ -460,7 +460,7 @@ class MedicationMonitoringTest {
     @Test
     fun dosesCommittedWithoutAnAlarmAreRecoveredIdempotently() = runBlocking<Unit> {
         // Process interruption right after the first dose was committed (no alarm was ever armed).
-        val first = runBlocking { MedicationRepository(db, signIn(alice).binding).addDose("Medicine A", schedule("Daily"), t0 + 60_000) }
+        val first = runBlocking { MedicationRepository(db, signIn(alice).binding).scheduleAcknowledged("Medicine A", schedule("Daily"), t0 + 60_000) }
         // ... and right after a successor dose was committed by a finish whose alarm was never armed.
         val previous = dose(bob, frequency = "Daily")
         val successor = (MedicationDoses.finish(db, previous, bob, MedicationDoses.TAKEN_SELF_REPORTED, t0 + 1) as MedicationDoses.Finish.Done).next!!

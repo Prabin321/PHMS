@@ -32,6 +32,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
+import com.phms.app.backup.BackupAccountMismatch
 import com.phms.app.backup.DriveBackupTransport
 import com.phms.app.backup.EncryptedBackupCodec
 import com.phms.app.backup.MaintenanceBackupStore
@@ -40,10 +41,60 @@ import com.phms.app.data.PhmsDatabase
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+
+internal enum class CloudBackupStep { LOCAL, ENCRYPT, DECRYPT, RESTORE, DRIVE }
+
+internal enum class CloudBackupFailure(val text: String) {
+    UNREADABLE("This backup is unreadable, damaged, or unsupported. Choose another backup."),
+    WRONG_ACCOUNT("This backup belongs to a different PHMS account."),
+    ENCRYPTION("Could not encrypt the backup on this device. Please try again."),
+    DECRYPTION("Could not decrypt this backup with this installation’s key. Try another backup."),
+    DRIVE("Could not complete the Google Drive request. Check your connection and try again."),
+    SESSION("Your session ended. Sign in again."),
+    UNEXPECTED("Could not complete the backup operation. Please try again.")
+}
+
+internal fun cloudBackupFailure(step: CloudBackupStep, error: Exception, sessionCurrent: Boolean): CloudBackupFailure {
+    if (!sessionCurrent) return CloudBackupFailure.SESSION
+    if (error is BackupAccountMismatch) return CloudBackupFailure.WRONG_ACCOUNT
+    return when (step) {
+        CloudBackupStep.ENCRYPT -> CloudBackupFailure.ENCRYPTION
+        CloudBackupStep.DECRYPT -> when (error) {
+            is AEADBadTagException, is IllegalArgumentException -> CloudBackupFailure.UNREADABLE
+            else -> CloudBackupFailure.DECRYPTION
+        }
+        CloudBackupStep.RESTORE -> when (error) {
+            is JSONException, is IllegalArgumentException -> CloudBackupFailure.UNREADABLE
+            else -> CloudBackupFailure.UNEXPECTED
+        }
+        CloudBackupStep.DRIVE -> CloudBackupFailure.DRIVE
+        CloudBackupStep.LOCAL -> CloudBackupFailure.UNEXPECTED
+    }
+}
+
+@Composable
+internal fun CloudBackupErrorMessage(failure: CloudBackupFailure) {
+    Text(failure.text)
+}
+
+private fun backupDate(time: Instant): String = DateTimeFormatter.ofPattern("MMM d, yyyy h:mm:ss a")
+    .withZone(ZoneId.systemDefault()).format(time)
+
+private fun backupLabel(index: Int, item: RemoteBackup): String {
+    val date = try {
+        backupDate(Instant.parse(item.modifiedTime))
+    } catch (_: DateTimeParseException) {
+        null
+    }
+    return if (date == null) "Backup ${index + 1}" else "Backup ${index + 1} · $date"
+}
 
 /** SRA §4.9/004-005: real Drive appDataFolder, authenticated and encrypted. */
 @Composable
@@ -61,6 +112,7 @@ internal fun CloudBackupScreen(
     var busy by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf("list") }
     var message by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf<CloudBackupFailure?>(null) }
     var remote by remember { mutableStateOf<List<RemoteBackup>>(emptyList()) }
     var selected by remember { mutableStateOf<RemoteBackup?>(null) }
     var confirming by remember { mutableStateOf(false) }
@@ -76,12 +128,13 @@ internal fun CloudBackupScreen(
         val token = grant.accessToken
         if (token.isNullOrBlank()) {
             busy = false
-            message = "Google Drive authorization returned no access token."
+            failure = CloudBackupFailure.DRIVE
             return
         }
         val requested = action
         lastAction = requested
         coroutine.launch {
+            var step = CloudBackupStep.LOCAL
             try {
                 check(stillSignedIn()) { "Your PHMS session has ended." }
                 val drive = DriveBackupTransport(token)
@@ -89,33 +142,41 @@ internal fun CloudBackupScreen(
                     "backup" -> {
                         val bytes = withContext(Dispatchers.IO) {
                             val plaintext = snapshot.capture(userId, stillSignedIn)
+                            step = CloudBackupStep.ENCRYPT
                             codec.encrypt(userId, plaintext)
                         }
                         check(stillSignedIn()) { "Session changed before upload." }
                         val name = "phms-$userId-${System.currentTimeMillis()}.phmsbak"
+                        step = CloudBackupStep.DRIVE
                         drive.uploadVerified(name, bytes)
+                        step = CloudBackupStep.LOCAL
                         check(stillSignedIn()) { "Session changed after upload." }
                         val completedAt = System.currentTimeMillis()
                         context.getSharedPreferences("phms-backup-state", 0).edit()
                             .putLong("last-$userId", completedAt).apply()
                         lastBackupTime = completedAt
                         message = "Encrypted backup uploaded and independently verified in Google Drive."
+                        step = CloudBackupStep.DRIVE
                         remote = drive.list(userId)
                     }
                     "restore" -> {
                         val chosen = selected ?: error("No backup selected")
                         // Select only from this session's Drive list.
                         check(remote.any { it.fileId == chosen.fileId }) { "Backup selection expired" }
+                        step = CloudBackupStep.DRIVE
                         val ciphertext = drive.download(chosen.fileId)
                         check(stillSignedIn()) { "Session changed before restore." }
                         withContext(Dispatchers.IO) {
+                            step = CloudBackupStep.DECRYPT
                             val decrypted = codec.decrypt(userId, ciphertext)
+                            step = CloudBackupStep.RESTORE
                             snapshot.restore(userId, decrypted, stillSignedIn)
                         }
                         message = "Backup restored successfully. Current PHMS records were replaced."
                         selected = null
                     }
                     else -> {
+                        step = CloudBackupStep.DRIVE
                         remote = drive.list(userId)
                         message = if (remote.isEmpty()) "No backups found in Google Drive."
                             else "Found ${remote.size} encrypted backup(s)."
@@ -124,7 +185,7 @@ internal fun CloudBackupScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                message = "Cloud operation failed: ${e.message ?: "Unknown error"}. You can retry or cancel."
+                failure = cloudBackupFailure(step, e, stillSignedIn())
             } finally {
                 busy = false
             }
@@ -142,7 +203,7 @@ internal fun CloudBackupScreen(
                 perform(authorization.getAuthorizationResultFromIntent(result.data))
             } catch (_: Exception) {
                 busy = false
-                message = "Could not complete Google authorization. Please retry."
+                failure = CloudBackupFailure.DRIVE
             }
         }
     }
@@ -150,13 +211,14 @@ internal fun CloudBackupScreen(
     fun request(which: String) {
         if (busy) return
         if (!stillSignedIn()) {
-            message = "Your session ended. Sign in again."
+            failure = CloudBackupFailure.SESSION
             return
         }
         action = which
         lastAction = which
         busy = true
         message = ""
+        failure = null
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.appdata")))
             .build()
@@ -171,12 +233,12 @@ internal fun CloudBackupScreen(
                     } else perform(result)
                 } catch (_: Exception) {
                     busy = false
-                    message = "Google authorization could not start. Check OAuth configuration."
+                    failure = CloudBackupFailure.DRIVE
                 }
             }
             .addOnFailureListener {
                 busy = false
-                message = "Google Drive authorization failed. Verify Drive API, OAuth consent, and Android SHA-1 setup."
+                failure = CloudBackupFailure.DRIVE
             }
     }
 
@@ -187,7 +249,7 @@ internal fun CloudBackupScreen(
             title = { Text("Replace your records?") },
             text = {
                 Text(
-                    "Restore ${target.name}? This will replace this account's currently " +
+                    "Restore ${backupLabel(remote.indexOf(target), target)}? This will replace this account's currently " +
                         "integrated Doctors, Medicine Types, Diet and Notes records. " +
                         "Other accounts are not affected. This operation cannot be undone."
                 )
@@ -218,9 +280,7 @@ internal fun CloudBackupScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (lastBackupTime > 0L) {
-            val date = DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a")
-                .withZone(ZoneId.systemDefault())
-                .format(Instant.ofEpochMilli(lastBackupTime))
+            val date = backupDate(Instant.ofEpochMilli(lastBackupTime))
             Text("Last verified backup: $date")
         } else Text("No verified backup on this installation.")
 
@@ -239,16 +299,17 @@ internal fun CloudBackupScreen(
                 Text("Connecting securely to Google Drive…")
             }
         }
-        if (message.isNotBlank()) Text(message)
-        remote.forEach { item ->
+        if (failure != null) CloudBackupErrorMessage(checkNotNull(failure))
+        else if (message.isNotBlank()) Text(message)
+        remote.forEachIndexed { index, item ->
             OutlinedButton(
                 enabled = !busy, modifier = Modifier.fillMaxWidth(),
                 onClick = { selected = item; confirming = true }
             ) {
-                Column { Text(item.name); Text(item.modifiedTime, style = MaterialTheme.typography.bodySmall) }
+                Text(backupLabel(index, item))
             }
         }
-        if (!busy && message.contains("failed", ignoreCase = true) && lastAction != null) {
+        if (!busy && failure != null && failure != CloudBackupFailure.SESSION && lastAction != null) {
             OutlinedButton(
                 onClick = { request(lastAction!!) },
                 modifier = Modifier.fillMaxWidth()

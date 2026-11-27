@@ -5,12 +5,12 @@ import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyStore
-import java.security.SecureRandom
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+internal class BackupAccountMismatch : IllegalArgumentException("Backup belongs to another account")
 
 /**
  * DM-004/005 cryptographic building block. Not a cloud provider, and no upload is claimed.
@@ -20,19 +20,20 @@ import javax.crypto.spec.GCMParameterSpec
  * Header and owner are bound as AES-GCM additional authenticated data.
  * Key is non-exportable and restricted to the current app installation.
  */
-internal class EncryptedBackupCodec {
-    private val random = SecureRandom()
-
+internal class EncryptedBackupCodec(private val keyAlias: String = KEY_ALIAS) {
     fun encrypt(ownerId: Long, plaintext: ByteArray): ByteArray {
         require(ownerId > 0)
         require(plaintext.size <= MAX_PLAINTEXT) { "Backup too large" }
-        val nonce = ByteArray(NONCE_SIZE).also(random::nextBytes)
+        val cipher = Cipher.getInstance(CIPHER)
+        // Android Keystore requires the provider to generate the IV for this key.
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val nonce = checkNotNull(cipher.iv) { "Backup cipher did not generate an IV" }
+        check(nonce.size == NONCE_SIZE) { "Unexpected backup IV length" }
         val header = ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
             .put(MAGIC).putInt(VERSION).putLong(ownerId).put(nonce).array()
-        val cipher = Cipher.getInstance(CIPHER)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, nonce))
         cipher.updateAAD(header)
         val ciphertext = cipher.doFinal(plaintext)
+        check(ciphertext.size == plaintext.size + TAG_BYTES) { "Unexpected backup ciphertext length" }
         return header + ciphertext
     }
 
@@ -45,7 +46,7 @@ internal class EncryptedBackupCodec {
         val magic = ByteArray(MAGIC.size).also { input.get(it) }
         require(magic.contentEquals(MAGIC)) { "Unrecognized backup" }
         require(input.int == VERSION) { "Unsupported backup version" }
-        require(input.long == expectedOwnerId) { "Backup belongs to another account" }
+        if (input.long != expectedOwnerId) throw BackupAccountMismatch()
         val nonce = ByteArray(NONCE_SIZE).also { input.get(it) }
         val key = existingKey() ?: throw IllegalStateException("Backup encryption key is unavailable")
         val cipher = Cipher.getInstance(CIPHER)
@@ -56,15 +57,15 @@ internal class EncryptedBackupCodec {
 
     private fun existingKey(): SecretKey? {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return store.getKey(KEY_ALIAS, null) as? SecretKey
+        return store.getKey(keyAlias, null) as? SecretKey
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        existingKey()?.let { return it }
+    private fun getOrCreateKey(): SecretKey = synchronized(keyCreationLock) {
+        existingKey()?.let { return@synchronized it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -73,7 +74,7 @@ internal class EncryptedBackupCodec {
                 .setRandomizedEncryptionRequired(true)
                 .build()
         )
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     companion object {
@@ -86,5 +87,6 @@ internal class EncryptedBackupCodec {
         private const val HEADER_SIZE = 8 + 4 + 8 + NONCE_SIZE
         private const val MAX_PLAINTEXT = 32 * 1024 * 1024
         private val MAGIC = "PHMSBK01".toByteArray(Charsets.US_ASCII)
+        private val keyCreationLock = Any() // Avoid replacing the alias on concurrent first use.
     }
 }

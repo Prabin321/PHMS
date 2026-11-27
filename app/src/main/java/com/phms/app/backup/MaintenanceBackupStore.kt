@@ -89,7 +89,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
         require(root.getString("format") == FORMAT && root.getInt("version") == VERSION) {
             "Unrecognized or incompatible backup version"
         }
-        require(root.getLong("ownerId") == userId) { "Backup belongs to another account" }
+        if (root.getLong("ownerId") != userId) throw BackupAccountMismatch()
         val loginKey = root.getString("ownerLoginKey")
 
         fun array(name: String): JSONArray = root.getJSONArray(name).also {
@@ -194,7 +194,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
         database.withTransaction {
             check(stillActive()) { "Session ended" }
             val account = database.userDao().findById(userId) ?: error("Account unavailable")
-            require(account.loginIdKey == loginKey) { "Account identity mismatch" }
+            if (account.loginIdKey != loginKey) throw BackupAccountMismatch()
             for (type in types) {
                 require(!database.medicineTypeDao().hasSharedName(type.normalizedName)) {
                     "Medicine type conflicts with shared catalog"

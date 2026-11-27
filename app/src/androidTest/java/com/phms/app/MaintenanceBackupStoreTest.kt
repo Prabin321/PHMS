@@ -17,6 +17,7 @@ import com.phms.app.features.NoteType
 import com.phms.app.data.RegistrationInput
 import com.phms.app.data.RegistrationResult
 import com.phms.app.data.UserRepository
+import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -71,7 +72,21 @@ class MaintenanceBackupStoreTest {
             originalHealth.saveNote(owner.toString(), HealthNote(
                 title = "New extra note", message = "Should disappear", author = "Test"
             ))
-            store.restore(owner, cipher.decrypt(owner, encrypted)) { true }
+            val tampered = encrypted.clone()
+            tampered[tampered.lastIndex] = (tampered.last().toInt() xor 1).toByte()
+            val corruptRestore = runCatching { store.restore(owner, cipher.decrypt(owner, tampered)) { true } }
+            assertTrue(corruptRestore.exceptionOrNull() is AEADBadTagException)
+            assertEquals(setOf("Dr. Original", "Dr. New"), ownerDoctors.observeDoctors().first().map { it.name }.toSet())
+
+            val decrypted = cipher.decrypt(owner, encrypted)
+            var authorizationChecks = 0
+            val interruptedRestore = runCatching { store.restore(owner, decrypted) { ++authorizationChecks == 1 } }
+            assertTrue(interruptedRestore.exceptionOrNull() is IllegalStateException)
+            assertEquals(2, authorizationChecks)
+            assertEquals(setOf("Dr. Original", "Dr. New"), ownerDoctors.observeDoctors().first().map { it.name }.toSet())
+            assertEquals(77.0, originalHealth.weights(owner.toString()).single().kilograms, 0.001)
+
+            store.restore(owner, decrypted) { true }
             assertEquals("Dr. Original", ownerDoctors.observeDoctors().first().single().name)
             assertEquals("Original Private Type", ownerTypes.observeOwned().first().single().name)
             assertEquals("Dr. Other", otherDoctors.observeDoctors().first().single().name)

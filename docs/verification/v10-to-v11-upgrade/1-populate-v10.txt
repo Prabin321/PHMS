@@ -1,0 +1,18 @@
+$ adb install <165c14e app-debug.apk> && adb install <165c14e app-debug-androidTest.apk>
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+$ adb shell am instrument -w -e phmsUpgradeFixture populate-v10 -e class com.phms.app.upgrade.UpgradeV10PopulateTest com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.upgrade.UpgradeV10PopulateTest:.
+
+Time: 1.11
+
+OK (1 test)
+
+$ adb shell run-as com.phms.app ls -l databases
+total 196
+-rw-rw---- 1 u0_a319 u0_a319 155648 2026-11-27 00:20 phms.db
+-rw-rw---- 1 u0_a319 u0_a319  32768 2026-11-27 00:20 phms.db-shm
+-rw-rw---- 1 u0_a319 u0_a319      0 2026-11-27 00:20 phms.db-wal

@@ -17,8 +17,9 @@ import com.phms.app.monitoring.SkipCode
 /**
  * Validating mapping between Monitoring rows and domain types. Rows are untrusted: any row that
  * does not decode to a consistent domain value maps to null (it is then skipped by readers and
- * cannot be claimed). Only MON-004 vital events are persistable so far; other event types are
- * rejected until their (Medication-dependent) columns are agreed.
+ * cannot be claimed). Persistable events: MON-004 vital out-of-limit, and MON-003 / MED-005 missed
+ * doses (source id = the dose's `care_records` id, revision 0, source code [MISSED_DOSE_SOURCE]).
+ * Medication conflicts are rejected until an approved interaction source exists.
  */
 internal object MonitoringRowMapper {
     const val PENDING = "PENDING"
@@ -30,19 +31,33 @@ internal object MonitoringRowMapper {
     const val QUARANTINED = "QUARANTINED"
     private const val POSTED_LOCALLY = "POSTED_LOCALLY"
     private const val HANDED_OFF = "HANDED_OFF"
+    /** Structured source code of a missed-dose alert (no medicine name or dosage is stored). */
+    const val MISSED_DOSE_SOURCE = "DOSE"
 
-    fun alertEntity(event: MonitoringEvent): AlertEntity {
-        require(event is MonitoringEvent.VitalOutOfLimit) { "Only vital out-of-limit events are persistable in this version" }
-        return AlertEntity(
+    fun alertEntity(event: MonitoringEvent): AlertEntity = when (event) {
+        is MonitoringEvent.VitalOutOfLimit -> AlertEntity(
             userId = event.userId, type = event.type.code, eventKey = event.identity.key, sourceId = event.readingId,
             sourceRevision = event.revision, sourceCode = event.vitalTypeCode, occurredAt = event.occurredAt,
             detectedAt = event.detectedAt, urgency = event.urgency.name
         )
+        is MonitoringEvent.MissedDose -> AlertEntity(
+            userId = event.userId, type = event.type.code, eventKey = event.identity.key, sourceId = event.doseEventId,
+            sourceRevision = 0, sourceCode = MISSED_DOSE_SOURCE, occurredAt = event.occurredAt,
+            detectedAt = event.detectedAt, urgency = event.urgency.name
+        )
+        is MonitoringEvent.MedicationConflict -> throw IllegalArgumentException("Medication conflicts are not persistable without an approved interaction source")
     }
 
     fun alertRecord(row: AlertEntity): AlertRecord? = decode {
-        require(AlertType.fromCode(row.type) == AlertType.VITAL_OUT_OF_LIMIT) { "Unsupported alert type" }
-        val event = MonitoringEvent.VitalOutOfLimit(row.userId, row.sourceId, row.sourceRevision, row.sourceCode, row.occurredAt, row.detectedAt)
+        val event: MonitoringEvent = when (AlertType.fromCode(row.type)) {
+            AlertType.VITAL_OUT_OF_LIMIT ->
+                MonitoringEvent.VitalOutOfLimit(row.userId, row.sourceId, row.sourceRevision, row.sourceCode, row.occurredAt, row.detectedAt)
+            AlertType.MISSED_DOSE -> {
+                require(row.sourceRevision == 0L && row.sourceCode == MISSED_DOSE_SOURCE) { "Missed-dose source mismatch" }
+                MonitoringEvent.MissedDose(row.userId, row.sourceId, row.occurredAt, row.detectedAt)
+            }
+            else -> throw IllegalArgumentException("Unsupported alert type")
+        }
         require(event.identity.key == row.eventKey) { "Event key does not match its source" }
         require(event.urgency.name == row.urgency && AlertUrgency.entries.any { it.name == row.urgency }) { "Urgency mismatch" }
         val state = when {

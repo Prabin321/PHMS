@@ -1,0 +1,5 @@
+date: 2026-11-27T06:11:13Z
+device: sdk_gphone16k_arm64, API 37
+branch: integration/monitoring-medication, uncommitted changes over 6dedc3ac2356704e512c7886fbb27a1b1a139399
+app APK sha256: 49b880ca02474026b979deb7c54124cd523d5844f1818ce7ff7ed525d6347759
+com.phms.app installed before run: no

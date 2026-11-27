@@ -27,15 +27,21 @@ import kotlinx.coroutines.CancellationException
 class MonitoringDeliveryWorker internal constructor(
     context: Context,
     params: WorkerParameters,
-    private val processor: () -> OwnerNotificationProcessor
+    private val processor: () -> OwnerNotificationProcessor,
+    /**
+     * Other background upkeep that must not depend on an open screen: re-arming every open
+     * medication dose's alarm from Room (recovers a dose committed without an alarm). Never throws.
+     */
+    private val maintenance: suspend () -> Unit = {}
 ) : CoroutineWorker(context, params) {
 
     /** Production constructor, used by WorkManager's default factory. */
     constructor(context: Context, params: WorkerParameters) : this(context, params, {
         OwnerNotificationProcessor(PhmsDatabase.get(context.applicationContext), AndroidOwnerNotifier(context.applicationContext))
-    })
+    }, { com.phms.app.MedicationReminders.reconcileQuietly(context.applicationContext) })
 
     override suspend fun doWork(): Result = try {
+        maintenance()
         processor().run(isStopped = { isStopped })
         Result.success() // Retries are scheduled in the queue itself (backoff in alert_deliveries), not by WorkManager.
     } catch (cancelled: CancellationException) {

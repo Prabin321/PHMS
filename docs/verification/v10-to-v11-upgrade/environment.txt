@@ -1,0 +1,14 @@
+date: 2026-11-27T06:20:12Z
+device: sdk_gphone16k_arm64, API 37
+baseline commit: 165c14ee4084e5b0feb4fabfb6cb08d2846e4d61
+baseline app/src/main content sha1 (git archive): 06e3e9ef5ca476ce7ef56bef7ec12aacac97aa6f
+build tree app/src/main content sha1:           06e3e9ef5ca476ce7ef56bef7ec12aacac97aa6f
+build tree androidTest files: app/src/androidTest/java/com/phms/app/upgrade/UpgradeFixturePopulateTest.kt app/src/androidTest/java/com/phms/app/upgrade/UpgradeV10PopulateTest.kt
+10.json after building 165c14e byte-identical to committed 10.json: yes
+baseline has 11.json: no
+10.json identityHash: 86cc165fcb9128ede5e2279f137cb260
+11.json identityHash (proposed): 9f3d93bfa8e0ccfa66e3f88f7d50d2a1
+v10 app APK sha256: 6858de6c843f1bf31c0607530c4762b8b006af43cd5a43c2bb1610a3eff52266
+v11 app APK sha256: 49b880ca02474026b979deb7c54124cd523d5844f1818ce7ff7ed525d6347759
+v11 working tree: uncommitted changes on integration/monitoring-medication over 6dedc3ac2356704e512c7886fbb27a1b1a139399
+com.phms.app installed before run: no

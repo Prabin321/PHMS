@@ -326,13 +326,24 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
-        /** Every supported upgrade step, in order. Production and migration tests use this list. */
+        /**
+         * PROPOSED version 11 (Mark's Medication and Communication, numbering provisional until
+         * confirmed by Prabin): adds `care_records` only; every v10 table is unchanged. SQL matches
+         * the exported 11.json.
+         */
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS care_records (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, userId INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, details TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(userId) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_care_records_userId ON care_records(userId)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `care_records` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`userId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `details` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL, `created` INTEGER NOT NULL, FOREIGN KEY(`userId`) REFERENCES `users`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_care_records_userId` ON `care_records` (`userId`)")
             }
         }
+
+        /** Every supported upgrade step, in order. Production and migration tests use this list. */
         val MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11

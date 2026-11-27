@@ -1,92 +1,357 @@
 package com.phms.app
 
-import android.app.*
-import android.content.*
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import androidx.room.withTransaction
-import com.phms.app.data.*
-import com.phms.app.monitoring.*
-import kotlinx.coroutines.*
-import org.json.JSONObject
-import java.time.*
+import android.util.Log
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.phms.app.data.CareRecord
+import com.phms.app.data.MedicationDoses
+import com.phms.app.data.MedicationReminderPolicy
+import com.phms.app.data.PhmsDatabase
+import com.phms.app.data.ReminderSchedule
+import com.phms.app.monitoring.MonitoringWork
+import com.phms.app.monitoring.OwnerNotifications
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
-// Schedule metadata is stored in the existing care_records details column.
-internal data class ReminderSchedule(val dosage: String, val frequency: String, val time: LocalTime, val start: LocalDate, val end: LocalDate) {
-    fun encode() = JSONObject().put("dosage", dosage).put("frequency", frequency).put("time", time.toString()).put("start", start.toString()).put("end", end.toString()).toString()
-    fun at(date: LocalDate): Long = date.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    fun first(now: Long): Long? {
-        var date = maxOf(start, Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate())
-        if (at(date) <= now) date = date.plusDays(1)
-        return if (date <= end) at(date) else null
+/*
+ * MED-003 / MED-005 medication reminders (Mark's module), integrated with Monitoring.
+ * AlarmManager (inexact, allowed while idle) wakes the app at each dose time and every
+ * [MedicationReminderPolicy.INTERVAL_MILLIS]; [MedicationReminderEngine] decides what to do from
+ * the persisted dose row only (no session, no ids or values in intents, generic notification text).
+ * Android may deliver alarms late; no reminder timing is guaranteed.
+ */
+
+/** Result of handing one reminder to Android. Only [Posted] counts as a sent reminder. */
+internal enum class ReminderPost {
+    /** Accepted by NotificationManager; this does not prove the user saw it. */
+    Posted,
+    /** Refused: permission revoked, app or channel notifications off. */
+    Blocked,
+    /** The notification service failed. */
+    Failed
+}
+
+/** Showing and clearing the generic reminder notification (injectable for tests). */
+internal interface ReminderNotifier {
+    fun canNotify(): Boolean
+    fun show(doseId: Long): ReminderPost
+    fun cancel(doseId: Long)
+    fun activeDoseIds(): Set<Long>
+}
+
+/** Arming the next wake-up for a dose (injectable for tests). Idempotent: one alarm per dose, replaced. */
+internal interface ReminderAlarms {
+    fun schedule(doseId: Long, atMillis: Long)
+}
+
+/**
+ * Background reminder decisions for one dose (MED-003 / MED-005). Room is authoritative: every
+ * decision reads the stored row, whose owner is the persisted `userId` (no session). Posting a
+ * reminder is a four-step sequence, because the database update and Android's post cannot be atomic:
+ *
+ * 1. **Reserve** (compare-and-set on the row): only one callback at a time may post; the alarm for
+ *    the next attempt is armed immediately, so a crash at any later step is recovered.
+ * 2. **Recheck** immediately before posting: the dose still exists, is still open, its account still
+ *    exists, and the reservation is still this callback's. Otherwise nothing is posted.
+ * 3. **Post**: [ReminderNotifier.show] returns [ReminderPost].
+ * 4. **Finalize** (compare-and-set on the reservation): only an accepted post increments the count;
+ *    a refused or failed post releases the reservation and counts nothing. If the dose changed while
+ *    posting (taken, missed, deleted), the posted notification is cancelled.
+ *
+ * Interruptions: a crash after (1) leaves a reservation that times out and is retaken; after (3), an
+ * accepted but uncounted reminder (the next attempt re-posts under the same tag and counts it), so
+ * the count can only be low, never falsely exhausted. Between the final recheck and Android's post
+ * the dose can still be finished elsewhere; the notification is then cancelled at (4) or by
+ * reconciliation.
+ */
+internal class MedicationReminderEngine(
+    private val database: PhmsDatabase,
+    private val notifier: ReminderNotifier,
+    private val alarms: ReminderAlarms,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val intervalMillis: Long = MedicationReminderPolicy.INTERVAL_MILLIS,
+    /** Called after a missed-dose transition committed (wakes the Monitoring delivery worker). */
+    private val onMonitoringEvent: () -> Unit = {},
+    /** Test seam: runs after the reservation is saved, before the final recheck (crashes, races). */
+    private val afterReservation: suspend (doseId: Long) -> Unit = {}
+) {
+    enum class Outcome {
+        GONE, NOT_OPEN, MALFORMED, NOT_YET, RACED, WAITING_FOR_NOTIFICATIONS,
+        REMINDED, NOT_POSTED_BLOCKED, NOT_POSTED_FAILED, MISSED, OVERDUE
     }
-    fun next(previous: Long, now: Long): Long? = if (frequency == "Once") null else first(maxOf(previous, now))
-    companion object {
-        fun decode(text: String): ReminderSchedule? = runCatching { val j = JSONObject(text); ReminderSchedule(j.getString("dosage"), j.getString("frequency"), LocalTime.parse(j.getString("time")), LocalDate.parse(j.getString("start")), LocalDate.parse(j.getString("end"))) }.getOrNull()
+
+    private val dao = database.careDao()
+
+    suspend fun fire(doseId: Long): Outcome {
+        val record = dao.byId(doseId)
+        if (record == null || record.kind != MedicationDoses.KIND || database.userDao().findById(record.userId) == null) {
+            notifier.cancel(doseId) // Account deleted, or not a dose: nothing more ever happens for it.
+            return Outcome.GONE
+        }
+        if (record.status != MedicationDoses.RECORDED) {
+            notifier.cancel(doseId)
+            return Outcome.NOT_OPEN
+        }
+        val schedule = ReminderSchedule.decode(record.details) ?: return Outcome.MALFORMED // Kept for manual review; never reminded.
+        val now = nowMillis()
+        if (now < record.created) return arm(doseId, record.created, Outcome.NOT_YET)
+        val last = schedule.lastReminderAt
+        val nextReminderAt = last?.let { MedicationReminderPolicy.plus(it, intervalMillis) }
+        if (schedule.remindersSent >= MedicationReminderPolicy.MAX_REMINDERS) {
+            // MED-005: five accepted reminders; missed once the interval after the fifth has passed unanswered.
+            return if (nextReminderAt != null && now < nextReminderAt) arm(doseId, nextReminderAt, Outcome.NOT_YET)
+            else finish(record, MedicationDoses.MISSED_UNACKNOWLEDGED, now, Outcome.MISSED)
+        }
+        if (now >= MedicationReminderPolicy.plus(record.created, MedicationReminderPolicy.OVERDUE_LIMIT_MILLIS)) {
+            // Fewer than five reminders were ever delivered: overdue, not missed (no Monitoring event).
+            return finish(record, MedicationDoses.OVERDUE_REMINDERS_NOT_DELIVERED, now, Outcome.OVERDUE)
+        }
+        if (nextReminderAt != null && now < nextReminderAt) return arm(doseId, nextReminderAt, Outcome.NOT_YET) // Duplicate or early alarm.
+        val held = schedule.reservedAt?.let { MedicationReminderPolicy.plus(it, MedicationReminderPolicy.RESERVATION_TIMEOUT_MILLIS) }
+        if (held != null && now < held) return arm(doseId, held, Outcome.RACED) // Another callback is posting right now.
+        if (!notifier.canNotify()) {
+            // Nothing is counted while blocked; check again later (the periodic worker also re-arms).
+            return arm(doseId, MedicationReminderPolicy.plus(now, MedicationReminderPolicy.BLOCKED_RECHECK_MILLIS), Outcome.WAITING_FOR_NOTIFICATIONS)
+        }
+
+        // 1. Reserve.
+        val reserved = schedule.copy(reservation = java.util.UUID.randomUUID().toString(), reservedAt = now).encode()
+        if (dao.updateDetails(doseId, record.details, reserved) != 1) return Outcome.RACED
+        alarms.schedule(doseId, MedicationReminderPolicy.plus(now, intervalMillis)) // Recovery if anything below is interrupted.
+        afterReservation(doseId)
+
+        // 2. Recheck immediately before posting.
+        val current = dao.byId(doseId)
+        if (current == null || database.userDao().findById(current.userId) == null) return Outcome.GONE
+        if (current.status != MedicationDoses.RECORDED) return Outcome.NOT_OPEN
+        if (current.details != reserved) return Outcome.RACED // Another callback took over an abandoned reservation.
+
+        // 3. Post.
+        val posted = notifier.show(doseId)
+
+        // 4. Finalize: only an accepted post counts.
+        val held2 = ReminderSchedule.decode(reserved)!!.copy(reservation = null, reservedAt = null)
+        val final = if (posted == ReminderPost.Posted) held2.copy(remindersSent = held2.remindersSent + 1, lastReminderAt = now) else held2
+        if (dao.updateDetails(doseId, reserved, final.encode()) != 1) {
+            // The dose changed while posting (taken, missed, deleted, or reservation taken over).
+            val latest = dao.byId(doseId)
+            if (latest == null || latest.status != MedicationDoses.RECORDED) notifier.cancel(doseId)
+            return if (latest == null) Outcome.GONE else if (latest.status != MedicationDoses.RECORDED) Outcome.NOT_OPEN else Outcome.RACED
+        }
+        return when (posted) {
+            ReminderPost.Posted -> Outcome.REMINDED
+            ReminderPost.Blocked ->
+                arm(doseId, MedicationReminderPolicy.plus(now, MedicationReminderPolicy.BLOCKED_RECHECK_MILLIS), Outcome.NOT_POSTED_BLOCKED)
+            ReminderPost.Failed -> Outcome.NOT_POSTED_FAILED // Retried at the alarm armed in step 1.
+        }
+    }
+
+    private fun arm(doseId: Long, at: Long, outcome: Outcome): Outcome {
+        alarms.schedule(doseId, at)
+        return outcome
+    }
+
+    private suspend fun finish(record: CareRecord, status: String, now: Long, outcome: Outcome): Outcome =
+        when (val result = MedicationDoses.finish(database, record.id, record.userId, status, now)) {
+            is MedicationDoses.Finish.Done -> {
+                notifier.cancel(record.id)
+                result.next?.let { alarms.schedule(it.id, it.created) }
+                if (status in MedicationDoses.MISSED_STATUSES) onMonitoringEvent()
+                outcome
+            }
+            MedicationDoses.Finish.AlreadyFinished -> Outcome.RACED
+            MedicationDoses.Finish.NotFound -> Outcome.GONE
+        }
+
+    /** When an open dose should next be looked at, from its stored state only. */
+    fun wakeAt(record: CareRecord, schedule: ReminderSchedule, now: Long): Long {
+        if (now < record.created) return record.created
+        val held = schedule.reservedAt?.let { MedicationReminderPolicy.plus(it, MedicationReminderPolicy.RESERVATION_TIMEOUT_MILLIS) }
+        val next = schedule.lastReminderAt?.let { MedicationReminderPolicy.plus(it, intervalMillis) }
+        return maxOf(now, held ?: now, next ?: now)
+    }
+
+    /**
+     * Re-arms one alarm for every open dose of every account, from Room alone. Idempotent (each dose
+     * has exactly one alarm, replaced), so it runs at app start, after a reboot, and from the
+     * periodic background worker. It recovers doses whose alarm was never armed because the process
+     * died, or scheduling failed, after the dose was committed (first or successor dose).
+     */
+    suspend fun rearmAll(): Int {
+        val now = nowMillis()
+        var armed = 0
+        for (record in dao.pending()) {
+            val schedule = ReminderSchedule.decode(record.details) ?: continue
+            alarms.schedule(record.id, wakeAt(record, schedule, now))
+            armed++
+        }
+        return armed
+    }
+
+    /** Clears reminder notifications whose dose is gone (account deleted) or no longer open. */
+    suspend fun reconcile(): Int {
+        var cancelled = 0
+        for (id in notifier.activeDoseIds()) {
+            val record = dao.byId(id)
+            if (record == null || record.status != MedicationDoses.RECORDED) {
+                notifier.cancel(id)
+                cancelled++
+            }
+        }
+        return cancelled
     }
 }
 
+/** Android implementations: generic notification text, no ids, names or values in intents. */
 internal object MedicationReminders {
-    private const val CHANNEL = "medication_reminders"
-    private const val RETRY = 60_000L // Short interval for emulator acceptance testing.
-    private fun pending(context: Context, record: CareRecord, attempt: Int): PendingIntent {
-        val intent = Intent(context, MedicationReminderReceiver::class.java).setData(Uri.parse("phms://reminder/${record.userId}/${record.id}")).putExtra("id", record.id).putExtra("user", record.userId).putExtra("attempt", attempt)
-        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    const val CHANNEL = "medication_reminders"
+    const val TAG_PREFIX = "dose:"
+    const val TITLE = "PHMS"
+    const val BODY = "You have a medication reminder. Open PHMS to review it."
+    private const val LOG_TAG = "PHMS"
+
+    fun engine(context: Context): MedicationReminderEngine {
+        val app = context.applicationContext
+        return MedicationReminderEngine(PhmsDatabase.get(app), AndroidReminderNotifier(app), AndroidReminderAlarms(app),
+            onMonitoringEvent = { MonitoringWork.wakeQuietly(app) })
     }
-    fun schedule(context: Context, record: CareRecord, at: Long = record.created, attempt: Int = 1) {
-        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(context, record, attempt))
-    }
-    fun cancel(context: Context, record: CareRecord) {
-        context.getSystemService(AlarmManager::class.java).cancel(pending(context, record, 1))
-        context.getSystemService(NotificationManager::class.java).cancel("dose:${record.id}", 1)
-    }
-    suspend fun finish(context: Context, db: PhmsDatabase, record: CareRecord, status: String) {
-        var next: CareRecord? = null
-        val changed = db.withTransaction {
-            if (db.careDao().status(record.id, record.userId, status) != 1) return@withTransaction false
-            if (status.startsWith("Taken")) db.careDao().recordAcknowledgement(record.id, record.userId, System.currentTimeMillis())
-            if (status.startsWith("Missed")) {
-                val now = System.currentTimeMillis()
-                val event = MonitoringEvent.MissedDose(record.userId, record.id, record.created, now)
-                val plan = EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(record.userId))
-                val monitor = db.monitoringDao()
-                val alertId = monitor.insertAlert(MonitoringRowMapper.alertEntity(event))
-                if (alertId != -1L) monitor.insertDeliveries(DeliveryRules.initialRecords(plan).map { MonitoringRowMapper.deliveryEntity(alertId, it.identity, it.state) })
-            }
-            ReminderSchedule.decode(record.details)?.next(record.created, System.currentTimeMillis())?.let { at ->
-                val newRecord = record.copy(id = 0, created = at, status = "Recorded")
-                next = newRecord.copy(id = db.careDao().insert(newRecord))
-            }
-            true
+
+    fun alarms(context: Context): ReminderAlarms = AndroidReminderAlarms(context.applicationContext)
+
+    fun notifier(context: Context): ReminderNotifier = AndroidReminderNotifier(context.applicationContext)
+
+    /** The dose id from a reminder alarm intent (`phms://reminder/{doseId}`; no owner id). */
+    fun doseIdOf(intent: Intent): Long? = intent.data?.takeIf { it.scheme == "phms" && it.host == "reminder" }
+        ?.lastPathSegment?.toLongOrNull()?.takeIf { it > 0 }
+
+    fun alarmIntent(context: Context, doseId: Long): Intent =
+        Intent(context, MedicationReminderReceiver::class.java).setData(Uri.parse("phms://reminder/$doseId"))
+
+    fun logFailure() = Log.w(LOG_TAG, "Medication reminder processing failed; it will be retried") // No ids or health data.
+
+    /**
+     * App start, the periodic background worker and account deletion: re-arms every open dose's
+     * alarm from Room and clears stale reminder notifications. Idempotent; never throws.
+     */
+    suspend fun reconcileQuietly(context: Context) {
+        try {
+            val engine = engine(context)
+            engine.rearmAll()
+            engine.reconcile()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            logFailure()
         }
-        if (changed) { cancel(context, record); next?.let { schedule(context, it) } }
     }
-    suspend fun fire(context: Context, id: Long, userId: Long, attempt: Int) {
-        val db = PhmsDatabase.get(context)
-        val record = db.careDao().find(id, userId) ?: return
-        if (record.status != "Recorded" || ReminderSchedule.decode(record.details) == null) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Medication reminders", NotificationManager.IMPORTANCE_HIGH))
-        // No missed status if notifications are disabled; the record remains available for manual review.
-        if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) return
-        if (attempt > 5) { finish(context, db, record, "Missed (unacknowledged)"); return }
-        val user = db.userDao().findById(userId) ?: return
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("PHMS reminder: ${user.firstName}").setContentText("Open PHMS to review your scheduled record ($attempt/5).").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
-        manager.notify("dose:$id", 1, notification)
-        schedule(context, record, System.currentTimeMillis() + RETRY, attempt + 1)
+}
+
+private class AndroidReminderAlarms(private val context: Context) : ReminderAlarms {
+    override fun schedule(doseId: Long, atMillis: Long) {
+        // One PendingIntent per dose (its data URI), so rescheduling replaces rather than adds an alarm.
+        val pending = PendingIntent.getBroadcast(
+            context, 0, MedicationReminders.alarmIntent(context, doseId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+    }
+}
+
+private class AndroidReminderNotifier(private val context: Context) : ReminderNotifier {
+    private val manager get() = NotificationManagerCompat.from(context)
+
+    private fun ensureChannel() = manager.createNotificationChannel(
+        NotificationChannelCompat.Builder(MedicationReminders.CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName("Medication reminders")
+            .setDescription("Reminders at your recorded medication times. Details are shown only after you sign in.")
+            .build()
+    )
+
+    override fun canNotify(): Boolean = try {
+        ensureChannel()
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            manager.areNotificationsEnabled() &&
+            manager.getNotificationChannelCompat(MedicationReminders.CHANNEL)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    override fun show(doseId: Long): ReminderPost {
+        if (!canNotify()) return ReminderPost.Blocked
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return ReminderPost.Blocked
+        val generic = { NotificationCompat.Builder(context, MedicationReminders.CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_phms_alert)
+            .setContentTitle(MedicationReminders.TITLE)
+            .setContentText(MedicationReminders.BODY) }
+        val notification = generic()
+            .setContentIntent(OwnerNotifications.tapIntent(context)) // Opens the app exactly as the launcher does.
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(generic().build())
+            .build()
+        return try {
+            manager.notify(MedicationReminders.TAG_PREFIX + doseId, 1, notification)
+            ReminderPost.Posted
+        } catch (_: SecurityException) {
+            ReminderPost.Blocked // Permission revoked between the check and the post.
+        } catch (_: RuntimeException) {
+            ReminderPost.Failed
+        }
+    }
+
+    override fun cancel(doseId: Long) {
+        try {
+            manager.cancel(MedicationReminders.TAG_PREFIX + doseId, 1)
+        } catch (_: RuntimeException) {
+            // Best effort.
+        }
+    }
+
+    override fun activeDoseIds(): Set<Long> = try {
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+            .mapNotNull { it.tag?.takeIf { tag -> tag.startsWith(MedicationReminders.TAG_PREFIX) }?.removePrefix(MedicationReminders.TAG_PREFIX)?.toLongOrNull() }
+            .toSet()
+    } catch (_: RuntimeException) {
+        emptySet()
     }
 }
 
 class MedicationReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val result = goAsync()
+        val app = context.applicationContext
+        val doseId = if (intent.action == Intent.ACTION_BOOT_COMPLETED) null else MedicationReminders.doseIdOf(intent)
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-                    PhmsDatabase.get(context).careDao().pending().filter { ReminderSchedule.decode(it.details) != null }.forEach { MedicationReminders.schedule(context, it, maxOf(it.created, System.currentTimeMillis())) }
-                } else MedicationReminders.fire(context, intent.getLongExtra("id", -1), intent.getLongExtra("user", -1), intent.getIntExtra("attempt", 1))
-            } finally { result.finish() }
+                val engine = MedicationReminders.engine(app)
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) engine.rearmAll() else if (doseId != null) engine.fire(doseId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Never crash the receiver, and never report success: try this dose again later.
+                MedicationReminders.logFailure()
+                if (doseId != null) {
+                    runCatching { MedicationReminders.alarms(app).schedule(doseId, System.currentTimeMillis() + MedicationReminderPolicy.INTERVAL_MILLIS) }
+                }
+            } finally {
+                result.finish()
+            }
         }
     }
 }

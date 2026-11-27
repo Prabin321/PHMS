@@ -62,6 +62,10 @@ class PhmsDatabaseMigrationTest {
         for (table in v8.keys) assertEquals(table, v8[table], v9[table])
         assertEquals(v9.keys + MONITORING_TABLES, v10.keys)
         for (table in v9.keys) assertEquals(table, v9[table], v10[table])
+        // Proposed v11 (Medication and Communication) only adds care_records; every v10 table is unchanged.
+        val v11 = ExportedSchema.entities(11)
+        assertEquals(v10.keys + CARE_TABLES, v11.keys)
+        for (table in v10.keys) assertEquals(table, v10[table], v11[table])
     }
 
     /** Prabin's 7->8 SQL followed by 8->9 and the proposed 9->10 passes Room's validation; every v7 row is unchanged. */
@@ -79,7 +83,7 @@ class PhmsDatabaseMigrationTest {
             val db = room.openHelper.writableDatabase
             assertEquals(CURRENT, db.version)
             assertEquals(before, snapshot(db, V7_TABLES))
-            for (table in V8_TABLES - V7_TABLES + VITAL_TABLES + MONITORING_TABLES) assertEquals(table, 0, count(db, table))
+            for (table in V8_TABLES - V7_TABLES + VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) assertEquals(table, 0, count(db, table))
             assertTrue(rows(db.query("PRAGMA foreign_key_check")).isEmpty())
         }
     }
@@ -115,7 +119,7 @@ class PhmsDatabaseMigrationTest {
             val db = room.openHelper.writableDatabase
             assertEquals(CURRENT, db.version)
             assertEquals(before, snapshot(db, V8_TABLES))
-            for (table in VITAL_TABLES + MONITORING_TABLES) assertEquals(table, 0, count(db, table))
+            for (table in VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) assertEquals(table, 0, count(db, table))
             assertTrue(rows(db.query("PRAGMA foreign_key_check")).isEmpty())
 
             val session = SessionManager { 0L } // Test-only instance; production has one in LoginViewModel.
@@ -147,7 +151,7 @@ class PhmsDatabaseMigrationTest {
             assertEquals("x'" + hex(DEFAULT_HASH) + "'", rows(db.query("SELECT passwordHash FROM users")).single().single())
             // MIGRATION_6_7 seeded the shared catalog; reopening does not seed again.
             assertEquals(STARTER_TYPES.size, count(db, "medicine_types"))
-            for (table in V8_TABLES - listOf("users", "medicine_types") + VITAL_TABLES + MONITORING_TABLES) {
+            for (table in V8_TABLES - listOf("users", "medicine_types") + VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) {
                 assertEquals(table, 0, count(db, table))
             }
         }
@@ -284,6 +288,7 @@ class PhmsDatabaseMigrationTest {
         val V8_TABLES = V7_TABLES + listOf("food", "daily_plan", "weight", "notes", "note_details")
         val VITAL_TABLES = listOf("vital_signs", "vital_limits")
         val MONITORING_TABLES = listOf("alerts", "alert_deliveries")
+        val CARE_TABLES = listOf("care_records")
         /** Current (proposed) schema version. */
         const val CURRENT = 11
         val STARTER_TYPES = listOf(

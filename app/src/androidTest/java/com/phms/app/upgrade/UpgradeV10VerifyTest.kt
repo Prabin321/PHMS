@@ -38,7 +38,9 @@ class UpgradeV10VerifyTest {
     private val monitoring = setOf(
         "alerts", "index_alerts_userId_eventKey", "index_alerts_userId_detectedAt",
         "alert_deliveries", "index_alert_deliveries_alertId_channel_recipientKey",
-        "index_alert_deliveries_state_nextAttemptAt", "index_alert_deliveries_state_leaseUntil"
+        "index_alert_deliveries_state_nextAttemptAt", "index_alert_deliveries_state_leaseUntil",
+        // Proposed v11 Medication and Communication table.
+        "care_records", "index_care_records_userId"
     )
 
     private fun SQLiteDatabase.count(sql: String): Int = rawQuery(sql, null).use { it.moveToFirst(); it.getInt(0) }
@@ -63,12 +65,13 @@ class UpgradeV10VerifyTest {
         upgraded.openHelper.writableDatabase
         val after = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             assertEquals(0, db.count("SELECT COUNT(*) FROM alerts")) // No retroactive alerts for v9 readings.
+            assertEquals(0, db.count("SELECT COUNT(*) FROM care_records"))
             assertEquals(0, db.count("SELECT COUNT(*) FROM alert_deliveries"))
             db.rawQuery("PRAGMA foreign_key_check", null).use { assertEquals(0, it.count) }
             UpgradeFixture.snapshot(db, tables)
         }
-        assertEquals(11, after.getInt("userVersion")) // Proposed v10 (provisional).
-        assertEquals(ExportedSchema.json(10).getString("identityHash"), after.getString("identityHash"))
+        assertEquals(11, after.getInt("userVersion")) // Proposed v11 (provisional; v10 Monitoring + v11 care_records).
+        assertEquals(ExportedSchema.json(11).getString("identityHash"), after.getString("identityHash"))
         // Every row of all eleven v9 tables is unchanged (IDs, credential BLOBs, readings, limits, counters).
         assertEquals(before.getJSONObject("rows").toString(), after.getJSONObject("rows").toString())
         // Every v9 table and index definition is unchanged; only the Monitoring tables and indexes were added.

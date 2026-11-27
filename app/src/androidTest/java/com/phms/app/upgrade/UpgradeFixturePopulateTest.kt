@@ -121,6 +121,8 @@ internal object UpgradeFixture {
     )
     /** Every table of Room v9 (5a81580): the v8 tables plus Vital Signs. */
     val V9_TABLES = V8_TABLES + listOf("vital_signs", "vital_limits")
+    /** Every table of Room v10 (f0a23e4 / 165c14e): v9 plus Monitoring. */
+    val V10_TABLES = V9_TABLES + listOf("alerts", "alert_deliveries")
 
     fun mode(): String? = InstrumentationRegistry.getArguments().getString("phmsUpgradeFixture")
 

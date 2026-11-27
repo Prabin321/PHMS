@@ -23,4 +23,12 @@ internal interface CareDao {
     @Insert suspend fun insert(record: CareRecord): Long
     @Query("UPDATE care_records SET status = :status WHERE id = :id AND userId = :userId AND kind = 'medication' AND status = 'Recorded'")
     suspend fun status(id: Long, userId: Long, status: String): Int
+
+    /** Background reminders only: the row by id, whose persisted [CareRecord.userId] is the owner. */
+    @Query("SELECT * FROM care_records WHERE id = :id")
+    suspend fun byId(id: Long): CareRecord?
+
+    /** Compare-and-set on a still-open dose's schedule (the persisted reminder count). */
+    @Query("UPDATE care_records SET details = :details WHERE id = :id AND kind = 'medication' AND status = 'Recorded' AND details = :expected")
+    suspend fun updateDetails(id: Long, expected: String, details: String): Int
 }

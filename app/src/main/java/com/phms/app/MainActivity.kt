@@ -40,6 +40,8 @@ import com.phms.app.features.DietScreen
 import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
+import com.phms.app.data.CommunicationRepository
+import com.phms.app.data.MedicationRepository
 import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.VitalSignsRepository
 import com.phms.app.monitoring.AlertsScreen
@@ -98,7 +100,10 @@ class MainActivity : ComponentActivity() {
      * Monitoring Phase 2C: periodic delivery work, the PHMS alerts channel and one wake-up, each
      * independent (see [MonitoringWork.start]). Best effort: never blocks the app.
      */
-    private fun startMonitoringDelivery() = MonitoringWork.start(applicationContext)
+    private fun startMonitoringDelivery() {
+        MonitoringWork.start(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) { MedicationReminders.reconcileQuietly(applicationContext) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,7 +121,10 @@ class MainActivity : ComponentActivity() {
             val activeUserId by login.currentUserId.collectAsState()
             // After an account deletion, a worker run cancels that account's leftover alert notifications.
             LaunchedEffect(login.deleteAccountResult) {
-                if (login.deleteAccountResult == DeleteAccountResult.Deleted) MonitoringWork.wakeQuietly(applicationContext)
+                if (login.deleteAccountResult == DeleteAccountResult.Deleted) {
+                    MonitoringWork.wakeQuietly(applicationContext)
+                    MedicationReminders.reconcileQuietly(applicationContext) // Its reminder notifications.
+                }
             }
 
             var dashboardPage by remember(activeUserId) { mutableStateOf(DashboardPage.Overview) }
@@ -241,8 +249,27 @@ class MainActivity : ComponentActivity() {
                                         notesAuthor = account?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty()
                                     }
                                     when (dashboardPage) {
-                                        DashboardPage.Medication -> MedicationScreen(PhmsDatabase.get(applicationContext), userId, currentSession) { dashboardPage = DashboardPage.Overview }
-                                        DashboardPage.Communication -> CommunicationScreen(PhmsDatabase.get(applicationContext), userId, currentSession) { dashboardPage = DashboardPage.Overview }
+                                        DashboardPage.Medication -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val medication = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { MedicationRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (medication != null) {
+                                                MedicationScreen(
+                                                    medication,
+                                                    onExit = { dashboardPage = DashboardPage.Overview },
+                                                    reminders = { ReminderControls.android(applicationContext) }
+                                                )
+                                            }
+                                        }
+                                        DashboardPage.Communication -> {
+                                            val communication = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { CommunicationRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (communication != null) {
+                                                CommunicationScreen(communication, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
                                         DashboardPage.VitalSigns -> {
                                             // Bound to this login only; a new login (even to the same account) recreates it.
                                             val vitals = remember(userId) {

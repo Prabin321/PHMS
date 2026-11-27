@@ -246,7 +246,7 @@ class OwnerNotifierAndroidTest {
 
     private fun factory(processor: OwnerNotificationProcessor) = object : WorkerFactory() {
         override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
-            MonitoringDeliveryWorker(appContext, workerParameters) { processor }
+            MonitoringDeliveryWorker(appContext, workerParameters, { processor })
     }
 
     @Test

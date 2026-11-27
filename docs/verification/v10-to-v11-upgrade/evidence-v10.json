@@ -1,0 +1,46 @@
+{
+  "userVersion": 10,
+  "identityHash": "86cc165fcb9128ede5e2279f137cb260",
+  "rowCounts": {
+    "users": 2,
+    "login_logs": 2,
+    "doctors": 2,
+    "medicine_types": 10,
+    "food": 2,
+    "daily_plan": 1,
+    "weight": 1,
+    "notes": 1,
+    "note_details": 1,
+    "vital_signs": 4,
+    "vital_limits": 2,
+    "alerts": 3,
+    "alert_deliveries": 3
+  },
+  "rowsSha256": "58d6c1908ce6a05b9a41ea7d195a8c9fa0a5154d964ba6c898ecfcc3fae539b5",
+  "baseSchemaSha256": "78670b9a06fcfa50a1036530568159e025494c6ceea51e76c66b52df56d96303",
+  "users": [
+    {
+      "id": "1",
+      "loginId": "AliceMon10",
+      "phoneText": "+12025550121",
+      "phoneExtension": "4",
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "0",
+      "failedResetCount": "0",
+      "resetLocked": false
+    },
+    {
+      "id": "2",
+      "loginId": "BobMonit10",
+      "phoneText": "+14155550152",
+      "phoneExtension": null,
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "1",
+      "failedResetCount": "0",
+      "resetLocked": false
+    }
+  ],
+  "createdBy": "unmodified app classes at the installed build"
+}

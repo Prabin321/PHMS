@@ -1133,3 +1133,129 @@ It never contains measured values, units, limits, medicine names, interaction de
 - **Team:**
   - whether a tap should open Alerts directly after sign-in;
   - whether one notification per delivery (current) should become one per account or per run.
+
+## Integration: Monitoring with Medication and Communication (`integration/monitoring-medication`)
+
+**Branch.** Merge commit `6dedc3a` joins `165c14e` (Monitoring Phase 2C) and `d81ba78` (Mark's Medication and Communication) over their common ancestor `f0a23e4`. The fixes below are integration work on this branch only; neither feature branch was changed. **Room v10 and v11 remain PROPOSED** until Prabin confirms the numbering.
+
+**Room v11.**
+- **Schema:** `MIGRATION_10_11` adds `care_records` (owner foreign key with cascade delete, `userId` index) and nothing else. All 13 v10 tables are byte-identical in `11.json` (identity `9f3d93bf…`), which is now committed.
+- **Migration SQL:** aligned with the exported `11.json`, as every other migration is. The previous statement was structurally equivalent and differed only in quoting and spacing.
+- **Tests:** `PhmsDatabaseMigrationTest` checks that v11 only adds `care_records`. Both manual upgrade verifiers (v8 → current, v9 → current) now expect the v11 identity and objects.
+- **Authentic upgrade:** an install-over from the committed `165c14e` v10 app is recorded in `docs/verification/v10-to-v11-upgrade/`.
+
+**Missed doses (MON-003 / MED-005): the confirmed defect and its fix.**
+- **Defect:** Mark's missed-dose path inserted an alert directly through `MonitoringDao`. `MonitoringRowMapper.alertEntity` accepted only vital events, so it threw, the whole transaction rolled back (the status stayed "Recorded"), and the exception escaped uncaught from both the screen and the reminder receiver. Even if the insert had succeeded, the mapper could not decode a missed-dose alert, so it would have been hidden from Alerts and its delivery quarantined.
+- **Mapper:** `MonitoringRowMapper` now persists and decodes `MISSED_DOSE` alerts in the existing columns:
+  - `sourceId` = the dose's `care_records` id;
+  - `sourceRevision` = 0;
+  - `sourceCode` = the structured token `DOSE`;
+  - `occurredAt` = the scheduled time; `detectedAt` = when the dose was recorded missed;
+  - event key `v1:missed-dose:{id}`.
+
+  No medicine name, dosage or free text enters Monitoring, and no schema change was needed. Medication conflicts remain non-persistable, because no approved interaction source exists.
+- **Recording:** `MonitoringRecorder.recordInTransaction` is the one Monitoring-owned recording path. It must run inside the source change's transaction and inserts the alert plus its initial deliveries, deduplicated by the unique (owner, event key) index. The Vital Signs writer now delegates to it as well.
+- **The transition:** `MedicationDoses.finish` commits atomically:
+  - the status compare-and-set (`Recorded` → final);
+  - the taken acknowledgement time;
+  - the missed-dose event;
+  - the next dose (with a fresh reminder count).
+
+  A failed alert or delivery insert rolls everything back. Duplicate or concurrent callbacks, including a taken/missed race, change the dose exactly once and create one alert.
+- **Callers:**
+  - **Interactive:** `MedicationRepository.markTaken`/`markMissed` re-check the session inside the transaction, so a logout before commit commits nothing.
+  - **Background:** reminders take the owner from the stored row.
+  - **Failure handling:** failures are shown to the user ("Could not update this dose") or retried by the receiver; never treated as success.
+- **Result:** missed-dose alerts appear in Alerts ("Missed dose", "A scheduled dose was recorded as missed.") and are posted by the owner-notification worker like any other owner delivery, under the same 24-hour expiry.
+- **Stable references:** the dose reference is the `care_records` row id. There is **no medication-series id** in v11, because each dose row copies the medicine's title. A series id needs a schema decision (see below).
+
+**Medication reminders (MED-003 / MED-005).** AlarmManager (`setAndAllowWhileIdle`, inexact) is kept; there is no second scheduler and no second Monitoring queue. **Room is authoritative:** `MedicationReminderEngine` decides from the stored row only, with the owner taken from the persisted `userId`.
+
+- **Scheduling recovery (Codex HIGH 1).**
+  - **Idempotent re-arm:** `rearmAll` gives every open dose of every account exactly one alarm (one PendingIntent per dose, replaced, never duplicated), at a wake time computed from the row: the dose time, the end of a live reservation, or the next reminder time.
+  - **When it runs:** at app start, after `BOOT_COMPLETED`, after an account deletion, and **in the existing 15-minute WorkManager job** (`MonitoringDeliveryWorker` maintenance). Recovery therefore never depends on the Medication screen.
+  - **What it recovers:** a first dose or successor dose committed when the process died, or AlarmManager failed, before its alarm was armed.
+  - **In the UI:** a saved dose whose alarm fails reports "Schedule saved. Its reminder could not be set right now; PHMS will set it automatically. Do not add it again." The form closes, so the dose is not saved twice. A recorded dose whose successor alarm fails reports "Dose recorded…" in the same way.
+- **Reservation, post and finalize (Codex HIGH 2).** The database update and Android's post cannot be atomic. Each reminder is therefore four steps, and the persisted count (`reminders`) means reminders **accepted by Android**, not reminders seen.
+  1. **Reserve:** a compare-and-set writes a reservation (`reservation`, `reservedAt`) into the dose, so only one callback may post. The next attempt's alarm is armed immediately.
+  2. **Recheck** immediately before posting: the dose still exists and is still open, its account still exists, and the reservation is still this callback's. Otherwise nothing is posted (a dose taken, missed or deleted meanwhile is never reminded).
+  3. **Post:** `ReminderNotifier.show` returns `Posted`, `Blocked` or `Failed`.
+  4. **Finalize:** a compare-and-set on the reservation. Only `Posted` increments the count and sets `lastReminder`. `Blocked` or `Failed` releases the reservation and counts nothing (blocked is re-checked after 15 min; failed is retried at the armed alarm). If the dose changed during the post, the posted notification is cancelled.
+- **Interruptions:**
+  - after (1): the reservation expires after 60 s and is retaken;
+  - after (3): the reminder was accepted but not counted; the next attempt re-posts under the same tag and counts it.
+
+  The count can therefore be low by one, never falsely exhausted.
+- **Duplicates:** simultaneous duplicates lose the reservation. A late duplicate within the interval sees `lastReminder` and only re-arms.
+- **The unavoidable race:** the last database check and Android's post are separate steps, so a dose finished in between may briefly show a reminder; finalization or reconciliation then cancels it.
+- **Missed, overdue and blocked are distinct.** MED-005's pre-condition is "Reminder was sent and not answered".
+  - **Overdue:** a scheduled dose becoming overdue is not by itself a missed dose.
+  - **Missed (`Missed (unacknowledged)`):** only after **five reminders accepted by Android** have gone unanswered (the interval after the fifth has passed). Only this, or a user-recorded `Missed (self-reported)`, records a MON-003 Monitoring event.
+  - **Blocked:** a reminder that could not be posted is never counted. While notifications are blocked, the dose stays open and is re-checked.
+  - **Overdue limit:** a dose still open **24 hours** after its time with fewer than five reminders delivered becomes `Overdue (reminders could not be delivered)`. This is **not** missed: no Monitoring event, no escalation, and its time and counts are kept for later policy decisions. Its successor is created.
+  - The overdue limit and any escalation of undelivered reminders are **team decisions**: the SRA does not define them.
+- **Daily recurrence.** The successor of a dose scheduled at T and finished at N is the first daily occurrence after T whose reminder window (5 × 5 min) has not already passed (≥ N − window), within the date range.
+  - Normal or hours-late finishes give the next day.
+  - A finish days late (device off) skips occurrences whose window passed, giving one successor and no backlog of overdue doses or missed alerts.
+  - Skipped occurrences are not recorded; whether to record them is a **team decision**.
+  - Concurrent finishes create one successor. Reboot recovery re-arms the open dose from Room.
+- **Other cases:**
+  - early alarms re-arm to the dose time;
+  - finished doses clear their reminder;
+  - receiver failures are retried and never crash the process or count as success;
+  - after an account deletion its doses are gone, a leftover alarm fires once as a no-op, and reminder notifications are reconciled.
+- **Interval:** 5 minutes (Mark's prototype used 60 s), a team decision; the SRA sets none.
+- **Privacy:** generic text (title "PHMS", body "You have a medication reminder. Open PHMS to review it."), `VISIBILITY_PRIVATE`, the launcher's tap intent, and only the dose id in the alarm's data URI. **SRA conflict (team decision):** MED-003 says the notification "shows the user's name". It is omitted here, as directed, under the project's notification privacy rule.
+- **Device evidence:** `docs/verification/medication-reminder-recovery/`, on the emulator with the real AlarmManager:
+  - a committed dose with no alarm is re-armed at app start (0 → 1), stays at one alarm on repeated starts, and is recovered after a force-stop;
+  - it then fires and posts a counted reminder.
+
+  An actual device reboot was **not** tested; boot recovery is covered by simulated tests only.
+
+**Session security (Medication and Communication screens).**
+- **Repositories:** both screens now use session-bound repositories (`MedicationRepository`, `CommunicationRepository`) created per login with `SessionBinding.of(login, userId)`, like Vital Signs and Alerts.
+- **Rendering:** records render only from `SessionDisplay.displayed()`. A render gate shows only "Your session ended" after logout, idle expiry, an account switch or a new login to the same account.
+- **Writes:** every write re-checks the session at the end of its transaction.
+- **Communication alerts:** Communication lists only alerts that validate through the shared mapper, by their generic title; database ids are no longer shown.
+
+**Communication boundaries (unchanged functionality, accurately described).**
+- **No sending:** it opens the device's e-mail, SMS or phone app (`ACTION_SENDTO` / `ACTION_DIAL`). This is a manual **hand-off**: PHMS sends nothing and cannot observe whether a message was sent or delivered. Opening an e-mail composer is recorded as `Composer opened (not confirmed sent)`. Text messages and calls are not recorded.
+- **Replies:** recorded by hand; nothing is received.
+- **Contacts:** the user's **doctors**. They are not designated emergency contacts, and no designee opt-in or consent exists, so `AuthorizedDesignees` stays `none` and no `DESIGNEE_SMS`/`DESIGNEE_EMAIL` delivery is ever created.
+- **Alert forwarding:** manual only, with generic text.
+- **History:** e-mail and SMS hand-offs are recorded as `Composer opened (not confirmed sent)`. The write starts before the screen can be left and finishes even if it is; a failed write is reported ("could not be added to the history") instead of hidden.
+
+**Schema decisions required (not implemented).**
+- **Designees:** account-scoped emergency contacts with per-channel opt-in and consent (for example `emergency_contacts`: owner foreign key with cascade, name, phone, e-mail, SMS and e-mail opt-in flags, consent time). This is needed before designee deliveries can be created.
+- **Durable outgoing delivery:** the existing `alert_deliveries` rows (channels `DESIGNEE_SMS`/`DESIGNEE_EMAIL`, outcome `HandedOff`) already support it, once designees exist. Automatic SMS would also need the `SEND_SMS` permission and a policy decision; an e-mail sender would need a service.
+- **Medication series:** a medication-series id (or a `medications` table) so doses of one prescription share a stable reference, MED-004 "medicine complete" can be determined, and MON-002 can compare medicines.
+
+**Tests.**
+- **Codex review follow-up (added):** `MedicationMonitoringTest` now has 25 tests. The additions cover:
+  - five accepted reminders then missed, across a simulated reboot;
+  - refused (permission lost after reservation), failed and blocked posts never counting;
+  - simultaneous and late duplicates;
+  - a crash after reservation and after posting, recovered without false counts;
+  - a dose taken or an account deleted between reservation and post, and a dose finished during the post (notification cancelled);
+  - blocked reminders never becoming missed, and the overdue limit with no Monitoring event;
+  - first-dose and successor-dose recovery with idempotent re-arming;
+  - an AlarmManager failure after commit;
+  - the periodic worker re-arming with no screen or session;
+  - bounded daily recurrence (normal, hours late, a day late, days late, boundary, end date) and one successor for concurrent late finishes;
+  - composer history as a session-bound hand-off.
+
+  `MedicationCommunicationScreenTest` adds a dose saved whose alarm fails, reported as saved and not offered for re-saving.
+- **`MedicationMonitoringTest` (original 16):**
+  - atomic status + alert + delivery;
+  - **the confirmed rollback regression** (a failed alert insert, and a failed delivery insert, leave the dose "Recorded" with no next dose);
+  - the old mapper defect and recording outside a transaction;
+  - 8 concurrent taken/missed callbacks (one transition, one alert, one next dose);
+  - the daily next dose;
+  - Alerts decoding and generic presentation; owner-notification processing; malformed missed-dose rows quarantined;
+  - account isolation; ended and replaced sessions; a logout inside the transaction committing nothing;
+  - a reminder count persisted across a reboot and missed after 5;
+  - duplicate alarms, simultaneous and late within the interval; blocked notifications missing at the window end; early and taken doses;
+  - account deletion with reminder reconciliation;
+  - old schedule rows decoding.
+- **`MedicationCommunicationScreenTest` (3):** owner-only doses, cleared on logout, an account switch and a same-account re-login; a storage failure shown and the dose kept open, then a missed dose shown in Alerts without the medicine name; Communication listing validated alerts generically, without other accounts' doctors, and cleared on logout.
+- **Migration:** `PhmsDatabaseMigrationTest` checks v11; the authentic v10 → v11 upgrade is recorded.

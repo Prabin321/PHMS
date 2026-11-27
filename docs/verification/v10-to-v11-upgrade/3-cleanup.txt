@@ -1,0 +1,3 @@
+$ adb uninstall com.phms.app.test; adb uninstall com.phms.app   (fixture cleanup)
+Success
+Success

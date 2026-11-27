@@ -4,7 +4,6 @@ import androidx.room.withTransaction
 import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionDisplay
 import com.phms.app.session.SessionSnapshot
-import com.phms.app.monitoring.DeliveryRules
 import com.phms.app.monitoring.EventDeliveryPlan
 import com.phms.app.monitoring.MonitoringEventWriter
 import kotlinx.coroutines.flow.Flow
@@ -44,7 +43,6 @@ internal class VitalSignsRepository(
     fun isSessionCurrent(): Boolean = session.isCurrent()
     private val readings = database.vitalSignDao()
     private val limits = database.vitalLimitDao()
-    private val monitoringDao = database.monitoringDao()
 
     init {
         require(userId > 0) { "Invalid account" }
@@ -169,16 +167,9 @@ internal class VitalSignsRepository(
             override suspend fun record(plan: EventDeliveryPlan): MonitoringEventWriter.RecordResult {
                 guard()
                 require(plan.event.userId == userId) { "Event belongs to another account" }
-                val alertId = monitoringDao.insertAlert(MonitoringRowMapper.alertEntity(plan.event))
-                if (alertId == -1L) {
-                    guard()
-                    return MonitoringEventWriter.RecordResult.ALREADY_RECORDED
-                }
-                monitoringDao.insertDeliveries(
-                    DeliveryRules.initialRecords(plan).map { MonitoringRowMapper.deliveryEntity(alertId, it.identity, it.state) }
-                )
+                val result = MonitoringRecorder.recordInTransaction(database, plan)
                 guard()
-                return MonitoringEventWriter.RecordResult.RECORDED
+                return result
             }
         }
     }

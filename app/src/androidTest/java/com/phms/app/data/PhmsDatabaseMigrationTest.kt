@@ -167,7 +167,7 @@ class PhmsDatabaseMigrationTest {
             }
         }
         val room = Room.databaseBuilder(context, PhmsDatabase::class.java, BROKEN_FILE)
-            .addMigrations(incomplete, PhmsDatabase.MIGRATION_9_10).build() // Real later steps; only 8->9 is broken.
+            .addMigrations(incomplete, PhmsDatabase.MIGRATION_9_10, PhmsDatabase.MIGRATION_10_11).build() // Real later steps; only 8->9 is broken.
         try {
             val error = assertThrows(IllegalStateException::class.java) { room.openHelper.writableDatabase }
             assertTrue(error.message.orEmpty(), error.message.orEmpty().contains("vital_signs"))
@@ -285,7 +285,7 @@ class PhmsDatabaseMigrationTest {
         val VITAL_TABLES = listOf("vital_signs", "vital_limits")
         val MONITORING_TABLES = listOf("alerts", "alert_deliveries")
         /** Current (proposed) schema version. */
-        const val CURRENT = 10
+        const val CURRENT = 11
         val STARTER_TYPES = listOf(
             "Aspirin", "Clarithromycin", "Ibuprofen", "Lisinopril",
             "Nitroglycerin", "Sildenafil", "Simvastatin", "Warfarin"

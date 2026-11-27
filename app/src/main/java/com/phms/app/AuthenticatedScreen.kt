@@ -61,6 +61,8 @@ internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
     onVitalSigns: () -> Unit,
+    onMedication: () -> Unit = {},
+    onCommunication: () -> Unit = {},
     onAlerts: () -> Unit,
     onDoctors: () -> Unit,
     onDiet: () -> Unit,
@@ -157,7 +159,7 @@ internal fun AuthenticatedScreen(
                         label = { Text("Vital Signs") }, selected = false,
                         onClick = { go(onVitalSigns) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
-                    PendingItem("Medication")
+                    NavigationDrawerItem(label = { Text("Medication") }, selected = false, onClick = { go(onMedication) }, modifier = Modifier.padding(horizontal = 12.dp))
                     NavigationDrawerItem(
                         label = { Text("Diet") }, selected = false,
                         onClick = { go(onDiet) }, modifier = Modifier.padding(horizontal = 12.dp)
@@ -181,7 +183,7 @@ internal fun AuthenticatedScreen(
                         label = { Text("Alerts") }, selected = false,
                         onClick = { go(onAlerts) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
-                    PendingItem("Communication")
+                    NavigationDrawerItem(label = { Text("Communication") }, selected = false, onClick = { go(onCommunication) }, modifier = Modifier.padding(horizontal = 12.dp))
                     PendingItem("Emergency Contacts")
                     DrawerSection("Data Maintenance")
                     NavigationDrawerItem(

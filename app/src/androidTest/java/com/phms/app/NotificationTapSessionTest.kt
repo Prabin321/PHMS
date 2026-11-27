@@ -71,7 +71,7 @@ class NotificationTapSessionTest {
                 compose.waitForIdle()
                 assertTrue(!has(aliceAlert))
                 if (has("Dashboard")) { // Bob's own session: only Bob's alerts are reachable.
-                    compose.onNodeWithText("Out-of-limit readings").performScrollTo().performClick()
+                    compose.onNodeWithText("Vital and medication alerts").performScrollTo().performClick()
                     compose.waitUntil(5_000) { has(NO_ALERTS) }
                     assertTrue(!has(aliceAlert))
                 } else {

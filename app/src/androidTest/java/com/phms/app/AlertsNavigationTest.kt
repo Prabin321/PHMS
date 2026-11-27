@@ -64,7 +64,7 @@ class AlertsNavigationTest {
             // Dashboard card → Alerts.
             compose.onNodeWithText("Back to Dashboard").performScrollTo().performClick()
             compose.waitUntil(5_000) { has("Dashboard") }
-            compose.onNodeWithText("Out-of-limit readings").performScrollTo().performClick()
+            compose.onNodeWithText("Vital and medication alerts").performScrollTo().performClick()
             compose.waitUntil(5_000) { has("A Heart rate reading was outside your limits.") }
             compose.onNode(hasContentDescription("Mark as seen:", substring = true)).performClick()
             compose.waitUntil(5_000) { runBlocking { database.monitoringDao().alerts(accountId).single().seenAt != null } }
@@ -73,7 +73,7 @@ class AlertsNavigationTest {
             compose.onNodeWithText("Back to Dashboard").performClick()
             compose.waitUntil(5_000) { has("Dashboard") }
             compose.onNode(hasContentDescription("Open navigation menu")).performClick()
-            compose.onNode(hasText("Alerts") and hasClickAction() and !hasText("Out-of-limit readings")).performClick()
+            compose.onNode(hasText("Alerts") and hasClickAction() and !hasText("Vital and medication alerts")).performClick()
             compose.waitUntil(5_000) { has("A Heart rate reading was outside your limits.") }
             assertTrue(has("Seen"))
 

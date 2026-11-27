@@ -1,0 +1,65 @@
+# Increment 2 acceptance matrix: Vital Signs, Monitoring, Medication, Communication
+
+Branch `feature/integration-acceptance`, over `0372c14`. Room v10/v11 are PROVISIONAL. The requirement text is quoted from the signed SRA (`docs/requirements.md`).
+
+**Status legend:**
+- **Implemented, accepted:** the SRA behavior exists and an end-to-end or service-path test exercises it. It is still **not ticked** in `requirements.md`; ticking is a team decision after a formal test plan review.
+- **Partial:** some of the SRA behavior exists; the missing part is named.
+- **Not implemented:** the behavior does not exist.
+
+The two app-level journeys added on this branch are:
+- `acceptance/VitalSignsMonitoringAcceptanceTest` ("Vital journey");
+- `acceptance/MedicationMonitoringAcceptanceTest` ("Medication journey").
+
+Both run in one `MainActivity` session, with real screens, the app's single login session and the real Room database.
+
+## Vital Signs
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| VIT-001 | Pick a type; enter reading, unit, date and time; saved and displayed | Vital Signs screen and service | `VitalSignsScreenTest`, `VitalSignsServiceTest`, `VitalSignsNavigationTest`, Vital journey step 1 | Implemented, accepted |
+| VIT-002 | Invalid input rejected with an error | `VitalValidator` | `VitalValidatorTest`, `VitalSignsScreenTest` | Implemented, accepted |
+| VIT-003 | Edit a reading; revalidated and saved | Edit flow, with conflict detection | `VitalSignsServiceTest`, `VitalSignsScreenTest` | Implemented, accepted |
+| VIT-004 | Check limits; out-of-limit triggers a MON-004 alert | Limit checker; the alert is recorded in the reading's transaction | `VitalLimitCheckerTest`, `MonitoringPersistenceTest`, Vital journey step 2 | Implemented, accepted |
+
+## Monitoring
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| MON-001 | Background check of medication time; then check conflicts (MON-002) | Dose-time alarms (AlarmManager) for every account, even when logged out; **no conflict check** | `MedicationMonitoringTest` (reminder lifecycle), Medication journey step 7 | **Partial:** no conflict check at dose time |
+| MON-002 | Life-threatening conflict: alert the user and designees | Not implemented: no approved interaction data; conflicts are not persistable | — | **Not implemented** |
+| MON-003 | Consumed: record it. Not consumed: remind. Still not consumed: notify designees | Taken/missed recorded; up to 5 reminders; a missed dose records a Monitoring alert and an owner notification; **designees never notified** | `MedicationMonitoringTest`, `MedicationCommunicationScreenTest`, Medication journey steps 7 to 11 | **Partial:** no designee delivery |
+| MON-004 | Alert shown to the user and sent to designees through Communication | Durable alert, Alerts screen, best-effort owner notification; **no designee delivery** | `MonitoringPersistenceTest`, `MonitoringDeliveryQueueTest`, `OwnerNotificationProcessorTest`, `OwnerNotifierAndroidTest`, `AlertsScreenTest`, `AlertsNavigationTest`, Vital journey steps 2 to 5 | **Partial:** no designee delivery |
+
+## Medication (Mark's module, integrated)
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| MED-001 | Add a medicine; safety checked (MED-002) before scheduling | A dose with dosage, frequency and date range; **no safety check** (the screen says so) | Medication journey step 6, `MedicationCommunicationScreenTest` | **Partial:** no MED-002 check |
+| MED-002 | Check conflicts; unsafe medicine needs Verify before scheduling | Not implemented (only a disclaimer before saving) | — | **Not implemented** |
+| MED-003 | Remind at intake time; repeat up to 5; the notification shows the user's name but not the medicine | Up to 5 reminders accepted by Android, persisted, re-armed from the database; **generic text without the user's name** (team decision: privacy rule versus SRA) | `MedicationMonitoringTest`, device evidence `docs/verification/medication-reminder-recovery/`, Medication journey step 7 | **Partial:** name omitted pending a team decision |
+| MED-004 | Mark taken with date and time; prescription complete when the last dose is taken | Taken with time; **no prescription-complete state** (no medication-series id) | Medication journey step 8, `MedicationMonitoringTest` | **Partial:** no completion |
+| MED-005 | Not answered: missed, user alerted, back to Scheduled, Monitoring told | After 5 accepted unanswered reminders: missed, Monitoring alert, successor dose; undelivered reminders: overdue, not missed | `MedicationMonitoringTest`, Medication journey steps 9 to 11 | Implemented for the owner; the overdue policy is a team decision |
+
+## Communication (Mark's module, integrated)
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| COMM-001 | Send a message: validated, saved, e-mailed; status SENT, "Message sent" | Opens the device e-mail app (hand-off); recorded as "Composer opened (not confirmed sent)" | `MedicationMonitoringTest.composerHistoryIsAHandOffAndSessionBound`, `MedicationCommunicationScreenTest` | **Partial:** nothing is sent or confirmed |
+| COMM-002 | Receive a doctor's reply; notify; mark read | Replies are entered by hand; mark read | `MedicationCommunicationScreenTest` (session) | **Partial:** nothing is received |
+| COMM-003 | Text a doctor or emergency contact | Opens the SMS app for doctors; no emergency contacts | — (an intent hand-off; not automated) | **Partial** |
+| COMM-004 | Call opens the dialer | `ACTION_DIAL` for doctors | — (an intent hand-off; not automated) | Implemented (doctors only) |
+| COMM-005 | Monitoring alerts delivered to designees by e-mail and text | Manual composer per alert, with generic text; no designees, opt-in or automatic delivery | `MedicationCommunicationScreenTest` (generic listing) | **Not implemented** (automatic delivery) |
+
+## Cross-cutting acceptance contracts
+
+| Contract | Tests |
+| --- | --- |
+| Reading, alert and delivery saved atomically; failure rolls everything back | `MonitoringPersistenceTest`, Vital journey step 2 |
+| Missed-dose status, alert, delivery and successor atomic; duplicates change nothing | `MedicationMonitoringTest`, Medication journey steps 9 and 11 |
+| Alerts shown only to their owner; logout and account switch expose nothing | `AlertsScreenTest`, `MedicationCommunicationScreenTest`, `NotificationTapSessionTest`, both journeys (step 12) |
+| Account deletion from Settings removes readings, doses, alerts and deliveries | Both journeys (step 13), `MonitoringDeliveryQueueTest`, `MedicationMonitoringTest` |
+| Existing data survives the v10 → v11 migration | `PhmsDatabaseMigrationTest`, authentic install-over upgrade `docs/verification/v10-to-v11-upgrade/` |
+| Notifications generic and best effort; permission handling | `OwnerNotifierAndroidTest`, `AlertNotificationCardTest`, `docs/verification/phase2c-workmanager/` |
+
+**Not added, to avoid duplication:** a new migration test, because the v10 → v11 migration is already covered by `PhmsDatabaseMigrationTest` and the recorded authentic upgrade.

@@ -1259,3 +1259,13 @@ It never contains measured values, units, limits, medicine names, interaction de
   - old schedule rows decoding.
 - **`MedicationCommunicationScreenTest` (3):** owner-only doses, cleared on logout, an account switch and a same-account re-login; a storage failure shown and the dose kept open, then a missed dose shown in Alerts without the medicine name; Communication listing validated alerts generically, without other accounts' doctors, and cleared on logout.
 - **Migration:** `PhmsDatabaseMigrationTest` checks v11; the authentic v10 → v11 upgrade is recorded.
+
+## Increment 2 acceptance tests (`feature/integration-acceptance`, from `0372c14`)
+
+- **Matrix:** `docs/acceptance/increment2-acceptance-matrix.md`, mapping each Vital Signs, Monitoring, Medication and Communication requirement to its implementation, its tests and an honest status. No row is ticked.
+- **Demo:** `docs/acceptance/emulator-demo-checklist.md`, a reproducible emulator walkthrough with fictional data. It also lists what the demo does **not** show.
+- **Journeys:** two app-level journeys run in one `MainActivity` session, on real screens, the app's single login session and the real database. A holding WorkManager and recording notifiers keep them deterministic.
+  - **`VitalSignsMonitoringAcceptanceTest`:** an out-of-limit reading on the Vital Signs screen; reading, alert and delivery committed together; the alert on Alerts; posted by the real processor; dismissed and persisted; invisible to another account; removed by account deletion from Settings.
+  - **`MedicationMonitoringAcceptanceTest`:** a dose created on the Medication screen; its reminder fired and counted; taken (no alert, reminders stop); a second dose missed (exactly one alert, shown and posted); duplicate callbacks change nothing; invisible to another account; removed by account deletion.
+- **Defect fixed:** the dashboard's Alerts card still read "Out-of-limit readings" although it also lists missed-dose alerts since the Medication integration. It now reads "Vital and medication alerts"; the two tests that navigate by that label were updated.
+- **Test isolation, not a product defect:** the app's login session is process-wide. A test that ended while signed in, followed by out-of-band deletion of its account, left the next test signed in as a deleted account (its first reading failed a foreign-key check). The acceptance helpers now end any inherited session first and wait for the expected account. In the app, deleting an account signs out first.

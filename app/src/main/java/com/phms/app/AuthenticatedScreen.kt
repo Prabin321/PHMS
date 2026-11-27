@@ -290,7 +290,7 @@ internal fun AuthenticatedScreen(
                             modifier = Modifier.weight(1f), onClick = { onInteraction(); onVitalSigns() }
                         )
                         DashboardActionCard(
-                            title = "Alerts", detail = "Out-of-limit readings", symbol = "!",
+                            title = "Alerts", detail = "Vital and medication alerts", symbol = "!",
                             modifier = Modifier.weight(1f), onClick = { onInteraction(); onAlerts() }
                         )
                     }

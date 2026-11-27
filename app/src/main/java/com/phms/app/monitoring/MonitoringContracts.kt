@@ -27,21 +27,60 @@ internal object MonitoringNotificationText {
 }
 
 /**
- * Designees (emergency contacts) that a Phase 2 owner-scoped query has confirmed belong to
- * [ownerId] and opted in to this alert type. Only that query may create one; Phase 1 has no
- * such query, so the only instance in production code is [none].
+ * The designee deliveries authorized for one event of [ownerId]: for each contact id, the designee
+ * channels it may receive. Only two ways exist to obtain one: [none], or [resolve], which asks an
+ * owner-scoped [DesigneeDirectory] and applies [DesigneeAlertPolicy] and [DesigneeEligibility].
+ * There is deliberately no factory that accepts bare contact ids, so an in-memory id is never
+ * treated as proof that a contact belongs to an account. Every grant is re-checked against the
+ * directory again immediately before any handoff ([DesigneeHandoffProcessor]).
  */
-internal class AuthorizedDesignees private constructor(val ownerId: Long, val contactIds: Set<Long>) {
+internal class AuthorizedDesignees private constructor(val ownerId: Long, val channelsByContact: Map<Long, Set<DeliveryChannel>>) {
     init {
         require(ownerId > 0) { "Invalid owner" }
-        require(contactIds.all { it > 0 }) { "Invalid designee id" }
+        require(channelsByContact.keys.all { it > 0 }) { "Invalid designee id" }
+        require(channelsByContact.values.all { it.isNotEmpty() && it.all(DeliveryChannel::reachesDesignee) }) { "Not a designee channel" }
     }
 
-    companion object {
-        fun none(ownerId: Long) = AuthorizedDesignees(ownerId, emptySet())
+    val contactIds: Set<Long> get() = channelsByContact.keys
 
-        /** For the Phase 2 owner-scoped designee query (and tests) only. */
-        internal fun fromOwnerScopedQuery(ownerId: Long, contactIds: Set<Long>) = AuthorizedDesignees(ownerId, contactIds)
+    companion object {
+        private val DESIGNEE_CHANNELS = DeliveryChannel.entries.filter { it.reachesDesignee }
+
+        fun none(ownerId: Long) = AuthorizedDesignees(ownerId, emptyMap())
+
+        /**
+         * The designees of [event]'s persisted owner (never the interactive session) that may receive
+         * it, per channel. Empty if [policy] does not send this event to designees. A contact is
+         * excluded from a channel unless [DesigneeEligibility] allows it at the event's detection
+         * time; contacts returned for another owner, or returned twice with different values, are
+         * excluded entirely. If two contacts share a destination on a channel, only the lowest
+         * contact id receives that channel, so one address gets one delivery. Storage failures
+         * propagate (inside a recording transaction they roll the event back, to be retried).
+         */
+        suspend fun resolve(
+            directory: DesigneeDirectory,
+            event: MonitoringEvent,
+            policy: DesigneeAlertPolicy = DesigneeAlertPolicy(),
+            missedDoseCause: MissedDoseCause? = null
+        ): AuthorizedDesignees {
+            val owner = event.userId
+            if (!policy.notifiesDesignees(event, missedDoseCause)) return none(owner)
+            val consistent = directory.contactsOf(owner).groupBy { it.contactId }
+                .filterValues { copies -> copies.distinct().size == 1 }
+                .mapValues { it.value.first() }
+                .toSortedMap()
+            val grants = sortedMapOf<Long, MutableSet<DeliveryChannel>>()
+            for (channel in DESIGNEE_CHANNELS) {
+                val destinations = mutableSetOf<String>()
+                for ((id, contact) in consistent) {
+                    val decision = DesigneeEligibility.decide(contact, owner, id, channel, event.detectedAt)
+                    if (decision is DesigneeChannelDecision.Eligible && destinations.add(decision.destination.lowercase())) {
+                        grants.getOrPut(id) { mutableSetOf() } += channel
+                    }
+                }
+            }
+            return AuthorizedDesignees(owner, grants)
+        }
     }
 }
 
@@ -58,19 +97,15 @@ internal class EventDeliveryPlan private constructor(val event: MonitoringEvent,
 
     companion object {
         /**
-         * The owner's local notification plus, for each authorized designee, one delivery per
-         * [designeeChannels]. Before Communication exists, use [AuthorizedDesignees.none].
+         * The owner's local notification (always first, unchanged) plus one delivery per authorized
+         * designee channel, ordered by contact id then channel. Production callers use
+         * [AuthorizedDesignees.none] until contact storage exists.
          */
-        fun forEvent(
-            event: MonitoringEvent,
-            designees: AuthorizedDesignees,
-            designeeChannels: Set<DeliveryChannel> = emptySet()
-        ): EventDeliveryPlan {
+        fun forEvent(event: MonitoringEvent, designees: AuthorizedDesignees): EventDeliveryPlan {
             require(designees.ownerId == event.userId) { "Designees belong to another account" }
-            require(designeeChannels.all { it.reachesDesignee }) { "Not a designee channel" }
             val local = DeliveryIdentity(event.identity, DeliveryChannel.LOCAL_NOTIFICATION, Recipient.Owner)
-            val designeeDeliveries = designees.contactIds.sorted().flatMap { contact ->
-                designeeChannels.sortedBy { it.ordinal }.map { DeliveryIdentity(event.identity, it, Recipient.Designee(contact)) }
+            val designeeDeliveries = designees.channelsByContact.toSortedMap().flatMap { (contact, channels) ->
+                channels.sortedBy { it.ordinal }.map { DeliveryIdentity(event.identity, it, Recipient.Designee(contact)) }
             }
             return EventDeliveryPlan(event, listOf(local) + designeeDeliveries)
         }

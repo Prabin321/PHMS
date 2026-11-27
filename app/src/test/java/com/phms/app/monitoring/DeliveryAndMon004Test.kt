@@ -22,10 +22,7 @@ class DeliveryAndMon004Test {
 
     private fun plan(owner: Long = 1, designees: Set<Long> = emptySet()): EventDeliveryPlan {
         val event = MonitoringEvent.VitalOutOfLimit(owner, 42, 0, "HEART_RATE", t - 1_000, t)
-        return EventDeliveryPlan.forEvent(
-            event, AuthorizedDesignees.fromOwnerScopedQuery(owner, designees),
-            if (designees.isEmpty()) emptySet() else setOf(DeliveryChannel.DESIGNEE_SMS)
-        )
+        return EventDeliveryPlan.forEvent(event, authorized(event, *designees.map { contact(owner, it, email = false) }.toTypedArray()))
     }
 
     private fun sms(): DeliveryRecord = DeliveryRules.initialRecords(plan(designees = setOf(5)))[1]
@@ -252,12 +249,12 @@ class DeliveryAndMon004Test {
         }
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking {
-                Mon004Recording.recordInTransaction(writer, handoff(readingId = 12), t, AuthorizedDesignees.fromOwnerScopedQuery(2, setOf(5)),
-                    setOf(DeliveryChannel.DESIGNEE_SMS))
+                Mon004Recording.recordInTransaction(writer, handoff(readingId = 12), t,
+                    authorized(MonitoringEvent.VitalOutOfLimit(2, 12, 0, "HEART_RATE", t, t), contact(2, 5, email = false)))
             }
         }
         val withDesignee = Mon004Recording.recordInTransaction(writer, handoff(readingId = 13), t,
-            AuthorizedDesignees.fromOwnerScopedQuery(1, setOf(5)), setOf(DeliveryChannel.DESIGNEE_EMAIL))
+            authorized(MonitoringEvent.VitalOutOfLimit(1, 13, 0, "HEART_RATE", t, t), contact(1, 5, sms = false)))
         assertTrue(withDesignee.wakeDelivery)
         assertEquals(listOf("LOCAL_NOTIFICATION|owner", "DESIGNEE_EMAIL|contact:5"),
             writer.deliveries.filter { it.event == withDesignee.identity }.map { it.targetKey })

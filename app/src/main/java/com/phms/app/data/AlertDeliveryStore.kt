@@ -8,6 +8,7 @@ import com.phms.app.monitoring.DeliveryChannel
 import com.phms.app.monitoring.DeliveryOutcome
 import com.phms.app.monitoring.DeliveryRecord
 import com.phms.app.monitoring.DeliveryRules
+import com.phms.app.monitoring.FailureCode
 import com.phms.app.monitoring.OwnerNotificationExpiry
 import com.phms.app.monitoring.RetryPolicy
 
@@ -161,13 +162,19 @@ internal class AlertDeliveryStore(
     /**
      * Releases attempt [token] of [deliveryId] that was claimed but never attempted (see
      * [DeliveryRules.release]); with [expire], the released delivery is finalized as SKIPPED /
-     * EXPIRED instead. One transaction, saved as a compare-and-set.
+     * EXPIRED instead. One transaction, saved as a compare-and-set. [restoredFailure]: see [DeliveryRules.release].
      */
-    suspend fun release(deliveryId: Long, token: AttemptToken, nowMillis: Long, expire: Boolean = false): ReleaseOutcome =
+    suspend fun release(
+        deliveryId: Long,
+        token: AttemptToken,
+        nowMillis: Long,
+        expire: Boolean = false,
+        restoredFailure: FailureCode = FailureCode.NOTIFICATIONS_BLOCKED
+    ): ReleaseOutcome =
         database.withTransaction {
             val row = dao.delivery(deliveryId) ?: return@withTransaction ReleaseOutcome.Missing
             val record = MonitoringRowMapper.deliveryRecord(row) ?: return@withTransaction ReleaseOutcome.Malformed
-            val released = DeliveryRules.release(record, token, nowMillis) ?: return@withTransaction ReleaseOutcome.NotHeld
+            val released = DeliveryRules.release(record, token, nowMillis, restoredFailure) ?: return@withTransaction ReleaseOutcome.NotHeld
             val result = if (expire) checkNotNull(DeliveryRules.expire(released, nowMillis)) else released
             if (save(row.delivery, result)) ReleaseOutcome.Released(result) else ReleaseOutcome.LostRace
         }

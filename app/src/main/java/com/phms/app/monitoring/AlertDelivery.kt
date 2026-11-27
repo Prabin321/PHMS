@@ -93,7 +93,13 @@ internal sealed interface DeliveryOutcome {
     /** A local notification was posted. Valid only for [DeliveryChannel.LOCAL_NOTIFICATION]; proves nothing about designees. */
     data object PostedLocally : DeliveryOutcome
 
-    /** Handed to an SMS service or e-mail app; receipt is not confirmed. Valid only for designee channels. */
+    /**
+     * Valid only for designee channels. Since Designee Delivery Stage 1 it means exactly one thing:
+     * PHMS handed the pre-filled message to the device, which started an SMS or e-mail app (or asked
+     * the user to choose one) in the foreground. It is NOT "sent", "delivered" or "received": the
+     * user may edit, send or discard the message, and PHMS observes none of that. (Automatic sending
+     * through an SMS service is not implemented; if it is ever approved it needs its own outcome.)
+     */
     data object HandedOff : DeliveryOutcome
 
     /** May succeed later; eligible for retry. */

@@ -1504,3 +1504,137 @@ Room v11 is unchanged (no entity, migration or `11.json` change; one DAO query, 
   - ownership, legacy rows, strict decoding and account deletion;
   - reminder accounting unchanged.
 - **`MedicationInteractionScreenTest` (+1):** a partly unavailable review showing the finding and the unchecked medicine, no save button, and saveable only after "Check again" succeeds.
+
+## Designee Delivery Stage 1: planning and handoff logic (`feature/designee-delivery`, from `95c73a8`)
+
+Reusable, schema-free logic for delivering Monitoring alerts to designees (emergency contacts). **Nothing is connected to a screen, no contact is stored, and nothing is sent.** Production callers still pass `AuthorizedDesignees.none`, so behavior in the app is unchanged. Room v11 is unchanged and still provisional. No dependency, permission or migration was added.
+
+**What the SRA requires, and what it allows.**
+- **The requirements:**
+  - MON-002 says the system "notifies the individual **or** designees".
+  - MON-003 ("notifies the designees"), MON-004 ("sent to designees through Communication") and COMM-005 ("to the user's designees through e-mail and text message … The alert is delivered to the designees") say "and" or name designees directly.
+  - `requirements.md` says "and" for MON-002 too. The discrepancy is still open for the team.
+- **The device-app constraint:** Objective 4 says the device's own e-mail, SMS and phone apps are used. The constraints say the emulator "cannot place real phone calls or send real text messages, so these are demonstrated by opening the correct app with the information filled in". Stage 1 therefore implements a **user-initiated handoff** to those apps, not automatic sending.
+- **Consent:** designees having "agreed to receive alert messages" is an SRA *assumption*. The per-channel consent and revocation modeled here are our proposal.
+
+**Four different things.** PHMS can truthfully claim only the first:
+
+| Term | Meaning | Observable by PHMS? |
+| --- | --- | --- |
+| Composer opened (`HANDED_OFF`) | Android started an SMS or e-mail app, or asked the user to choose one, with the message filled in | Yes: the only state recorded |
+| Sent | The user pressed Send in that app | No |
+| Delivered | The carrier or mail server accepted it for the recipient | No |
+| Received / read | The designee saw it | No |
+
+`DeliveryOutcome.HandedOff` now documents exactly the first row. If automatic SMS (`SEND_SMS`) is ever approved, "accepted by the SMS service" would need its own outcome. There is no "sent", "delivered" or "received" state anywhere.
+
+**Per-designee planning (`AuthorizedDesignees`, `EventDeliveryPlan`).**
+- **Per-contact channels:** `AuthorizedDesignees` now carries the channels each contact may receive (`channelsByContact`), so SMS and e-mail are independent per contact. The old `fromOwnerScopedQuery(ownerId, ids)` factory and the shared channel set are removed. **No factory accepts bare contact ids:** an in-memory id is never proof of ownership.
+- **The only constructor:** the only non-empty constructor is `AuthorizedDesignees.resolve(directory, event, policy, missedDoseCause)`. It reads the event's **persisted owner's** contacts from an owner-scoped `DesigneeDirectory`, never the session, and keeps a channel only if `DesigneeEligibility` allows it.
+- **Exclusions:**
+  - a contact returned for another owner;
+  - an invalid id;
+  - the same id returned with different values (fail closed).
+
+  Two contacts sharing a number or address (case-insensitively for e-mail) give that channel only to the lowest contact id, so one address gets one delivery.
+- **The plan:** `EventDeliveryPlan.forEvent(event, designees)` keeps the owner's `LOCAL_NOTIFICATION|owner` first and unchanged, then one delivery per contact channel (`DESIGNEE_SMS|contact:{id}`, `DESIGNEE_EMAIL|contact:{id}`). Identities and rows contain only the opaque contact id, never a number or address.
+- **Recording:** `MonitoringRecorder.recordInTransaction(database, event, directory, …)` resolves designees inside the event's own transaction and records everything through the existing path. It has no production caller yet. A directory failure rolls the source change back, to be retried.
+
+**Eligibility (`DesigneeEligibility`, `DesigneeAlertPolicy`).** One rule is used both at planning and again immediately before a handoff. It fails closed, in this order:
+1. **Ownership:** the contact exists for the persisted owner under that id. Otherwise `DESIGNEE_NOT_AUTHORIZED`.
+2. **Revocation:** the contact is not revoked. Otherwise `DESIGNEE_OPTED_OUT`.
+3. **Consent:** the channel's consent was recorded **at or before the alert's detection time**. Otherwise `DESIGNEE_OPTED_OUT`, so there is **no historical backfill**, even for a contact who is re-consented later.
+4. **Destination:** a valid destination exists. Otherwise `NO_ADDRESS_FOR_CHANNEL`.
+   - **SMS:** canonical E.164 that is valid under libphonenumber, with no extension.
+   - **E-mail:** the app's existing e-mail rule, one `@`, at most 254 characters.
+
+Which events reach designees:
+
+| Event | Designees? |
+| --- | --- |
+| Vital out-of-limit | Yes |
+| Life-threatening (demonstration) conflict | Yes |
+| Moderate demonstration conflict | **No** |
+| Missed dose, reminders unanswered (`NOT_ACKNOWLEDGED`) | Yes |
+| Missed dose, self-reported | Only if `DesigneeAlertPolicy(selfReportedMissedDoses = true)`: **off, a team decision** |
+| Missed dose, cause unknown | No |
+
+Deliveries are planned only when an alert is first recorded: adding a designee never creates deliveries for earlier alerts.
+
+**Handoff (`DesigneeHandoffProcessor`).** It works on the one Monitoring outbox through `DesigneeDeliveryAttempts`. The Room implementation, `RoomDesigneeDeliveryAttempts`, is a thin adapter over `AlertDeliveryStore` with the same generation, lease, compare-and-set and completion rules. **There is no second queue.** Steps:
+1. **Read:** the delivery must be a designee delivery whose persisted owner is the viewer. Otherwise `NOT_FOUND`, with no claim. Owner notifications are never claimed here, and the adapter returns one unspent if asked.
+2. **Claim:** with a 60-second lease. A second tap gets `IN_PROGRESS`.
+3. **Final checks**, after the last suspending reads:
+   - the coroutine is still active;
+   - this is still the current attempt, with an unexpired lease at a freshly sampled time;
+   - the contact is re-read from the directory with the persisted owner, and eligibility is re-applied.
+4. **Launch:** the injected `ComposerLauncher` is called synchronously. `AndroidComposerLauncher` needs a resumed `Activity` and uses `ACTION_SENDTO` with `smsto:` or `mailto:`, one URI-encoded recipient and the generic text. It cannot run from WorkManager, and nothing is opened in the background.
+
+| Result | Delivery row afterwards |
+| --- | --- |
+| `ComposerOpened` | `COMPLETED / HANDED_OFF` (recorded even if the caller is cancelled after the launch) |
+| `ComposerOpenedNotRecorded` | Still `IN_FLIGHT`; offered again after the lease expires (at-least-once) |
+| `NoCompatibleApp` | Released to `PENDING`, **no attempt spent**; can be retried |
+| `NotStarted` (screen not resumed, launcher threw, or cancelled before the launch) | Released to `PENDING`, no attempt spent |
+| `NotAuthorized(DESIGNEE_NOT_AUTHORIZED / DESIGNEE_OPTED_OUT)` | `SKIPPED` with that code; nothing opened |
+| `InvalidDestination` | `SKIPPED / NO_ADDRESS_FOR_CHANNEL`; nothing opened |
+| `Unavailable(NOT_FOUND / IN_PROGRESS / ALREADY_FINISHED / NOT_DUE / LEASE_LOST)` | Unchanged (a lost lease is released if still ours) |
+| `StorageFailure` | Nothing opened. A claim already made is released if possible, otherwise bounded by the lease |
+
+- **No indefinite claim:** cancellation or a storage failure before the launch releases the claim, and a process death leaves it to the 60-second lease. As the existing rules already require, an expired lease counts as an attempt made (its outcome is unknown), so repeated abandonment ends in `EXHAUSTED` under the retry policy.
+- **The small extension:** `DeliveryRules.release` and `AlertDeliveryStore.release` take a `restoredFailure`. Designee handoffs record `TIMEOUT` (their only earlier attempts are expired leases). Owner notifications keep `NOTIFICATIONS_BLOCKED`, and their behavior is unchanged.
+- **Storage failures:** reported as `MonitoringStorageUnavailable`, which the adapter translates from SQLite exceptions. They are distinct from failed handoffs.
+
+**Message text (`DesigneeMessageText`).**
+- **Content:** identical for every alert, account and contact. It is written in the first person, because the user sends it from their own phone or mail account and the recipient can see who it is from.
+- **What it leaves out:**
+  - the alert type;
+  - any medicine, dosage, measurement, unit or threshold;
+  - any time, account or id;
+  - any digits, other contacts, or a claim that an interaction was verified.
+- **What it says:** that it contains no health details, and (by e-mail) that PHMS is a student demonstration app, not a medical service, and does not contact emergency services.
+- **Logging:** `DesigneeContact`, `ComposerRequest` and eligibility decisions print no destination or text, and nothing logs them.
+- **Team decisions:** the wording, and whether the user's name or the alert category may appear.
+
+**Tests.**
+- **JVM `DesigneePlanningTest` (10):**
+  - SMS-only, e-mail-only, both and neither;
+  - revoked, foreign (including a leaky directory) and invalid-id contacts;
+  - invalid and missing numbers and addresses, per channel;
+  - duplicate rows, inconsistent duplicates and shared destinations;
+  - every eligible and ineligible event type, including the self-reported switch;
+  - consent after the event (no backfill, per channel);
+  - the owner plan unchanged, and no destination in identities;
+  - directory failures propagating;
+  - redacted `toString`.
+- **JVM `DesigneeHandoffProcessorTest` (12)**, against an in-memory outbox applying the same `DeliveryRules`:
+  - opened → `HANDED_OFF` (never sent), with the request content and repeat processing;
+  - no compatible app, not started and a throwing launcher spending nothing;
+  - revocation, a withdrawn channel, an edited address, re-consent after the event, and deletion between planning and handoff;
+  - a foreign contact under the right owner, including with a leaky directory;
+  - another viewer, and an owner notification, untouched;
+  - a second tap;
+  - an expired lease, a reclaimed lease and a stale-generation result;
+  - process death bounded by the lease and the budget;
+  - cancellation before the launch, and completion after a post-launch cancellation;
+  - storage failures in each phase;
+  - account deletion before the final check.
+- **JVM `DesigneeMessageTextTest` (2):** the privacy word and digit checks, and the disclaimers.
+- **Existing JVM tests:** updated to the new factory. Their assertions are unchanged.
+- **Instrumented `DesigneeHandoffRoomTest` (7, real Room, in-memory):**
+  - per-channel rows with `contact:{id}` and no destination stored;
+  - duplicate recording and a contact added later adding nothing;
+  - a directory failure rolling the recording back;
+  - a handoff completing `HANDED_OFF`, while the owner worker posts only the owner notification and leaves designee rows untouched;
+  - revocation recorded as `SKIPPED / DESIGNEE_OPTED_OUT`;
+  - a renamed-table storage failure opening nothing, then recovering;
+  - no compatible app leaving the row `PENDING` with 0 attempts;
+  - the composer intents (`ACTION_SENDTO`, one encoded recipient, the generic text).
+
+**Still missing (COMM-005 and the designee parts of MON-002/003/004 stay unticked).**
+- **Contact storage:** an emergency-contact table or `care_records` rows implementing `DesigneeDirectory`. **Pending a decision with Prabin (schema) and Mark (`care_records` and Communication).**
+- **Contact screens:** emergency-contact management, with consent capture and revocation.
+- **Wiring the callers:** Vital Signs, missed doses with their cause, and conflicts must pass a real directory to `MonitoringRecorder`.
+- **The Alerts-screen handoff:** listing pending designee handoffs, the tap → `AndroidComposerLauncher`, and showing results honestly ("Opened your messaging app. PHMS cannot confirm it was sent.").
+- **A relevance window:** whether pending designee deliveries expire, like the owner's 24-hour rule.
+- **Automatic delivery:** none, by design under the SRA's device-app constraint. Automatic SMS would need `SEND_SMS`, explicit approval and a new outcome; backend e-mail is out of scope (secrets, cost).

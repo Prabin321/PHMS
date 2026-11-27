@@ -29,18 +29,17 @@ internal object Mon004Recording {
     /**
      * Records the MON-004 event for [handoff] through [writer], which must belong to the same
      * owner. Measured values, unit and limits in [handoff] are dropped; only ids and times are
-     * recorded. Before Communication exists, [designees] is [AuthorizedDesignees.none].
+     * recorded. Until contact storage exists, [designees] is [AuthorizedDesignees.none].
      */
     suspend fun recordInTransaction(
         writer: MonitoringEventWriter,
         handoff: VitalOutOfLimitEvent,
         detectedAt: Long,
-        designees: AuthorizedDesignees = AuthorizedDesignees.none(handoff.userId),
-        designeeChannels: Set<DeliveryChannel> = emptySet()
+        designees: AuthorizedDesignees = AuthorizedDesignees.none(handoff.userId)
     ): Mon004Result {
         require(writer.ownerId == handoff.userId) { "Writer belongs to another account" }
         val event = MonitoringEvent.VitalOutOfLimit.from(handoff, detectedAt)
-        val plan = EventDeliveryPlan.forEvent(event, designees, designeeChannels)
+        val plan = EventDeliveryPlan.forEvent(event, designees)
         return Mon004Result(event.identity, writer.record(plan))
     }
 }

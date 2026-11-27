@@ -231,14 +231,21 @@ internal object DeliveryRules {
      * anything was posted. Only the current in-flight generation can be released (null otherwise),
      * and the caller saves it as a compare-and-set, so a release can never undo another worker's
      * claim. The attempt count returns to what it was; because the previous failure code is not
-     * stored with an in-flight row, a restored count above zero records [FailureCode.NOTIFICATIONS_BLOCKED].
+     * stored with an in-flight row, a restored count above zero records [restoredFailure]
+     * ([FailureCode.NOTIFICATIONS_BLOCKED] for owner notifications; designee handoffs pass
+     * [FailureCode.TIMEOUT], since their only earlier attempts are expired leases).
      */
-    fun release(record: DeliveryRecord, token: AttemptToken, nowMillis: Long): DeliveryRecord? {
+    fun release(
+        record: DeliveryRecord,
+        token: AttemptToken,
+        nowMillis: Long,
+        restoredFailure: FailureCode = FailureCode.NOTIFICATIONS_BLOCKED
+    ): DeliveryRecord? {
         require(nowMillis >= 0) { "Invalid time" }
         val state = record.state
         if (token.delivery != record.identity || state !is DeliveryState.InFlight || state.generation != token.generation) return null
         val made = state.generation - 1
-        return record.copy(state = DeliveryState.Pending(made, maxOf(nowMillis, state.claimedAt), if (made == 0) null else FailureCode.NOTIFICATIONS_BLOCKED))
+        return record.copy(state = DeliveryState.Pending(made, maxOf(nowMillis, state.claimedAt), if (made == 0) null else restoredFailure))
     }
 
     /**

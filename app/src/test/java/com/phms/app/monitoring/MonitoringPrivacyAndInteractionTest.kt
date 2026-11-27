@@ -134,15 +134,15 @@ class MonitoringPrivacyAndInteractionTest {
         val ownerOnly = EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(1))
         assertEquals(listOf(DeliveryIdentity(event.identity, DeliveryChannel.LOCAL_NOTIFICATION, Recipient.Owner)), ownerOnly.deliveries)
 
-        val designees = AuthorizedDesignees.fromOwnerScopedQuery(1, setOf(8, 5))
-        val plan = EventDeliveryPlan.forEvent(event, designees, setOf(DeliveryChannel.DESIGNEE_EMAIL, DeliveryChannel.DESIGNEE_SMS))
+        val designees = authorized(event, contact(1, 8), contact(1, 5), cause = MissedDoseCause.NOT_ACKNOWLEDGED)
+        val plan = EventDeliveryPlan.forEvent(event, designees)
         assertEquals(listOf("LOCAL_NOTIFICATION|owner", "DESIGNEE_SMS|contact:5", "DESIGNEE_EMAIL|contact:5",
             "DESIGNEE_SMS|contact:8", "DESIGNEE_EMAIL|contact:8"), plan.deliveries.map { it.targetKey })
         assertTrue(plan.deliveries.all { it.event == event.identity })
 
         rejects { EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(2)) } // Another account's designees.
-        rejects { EventDeliveryPlan.forEvent(event, designees, setOf(DeliveryChannel.LOCAL_NOTIFICATION)) }
-        rejects { AuthorizedDesignees.fromOwnerScopedQuery(1, setOf(0)) }
+        rejects { EventDeliveryPlan.forEvent(MonitoringEvent.MissedDose(2, 7, t, t), designees) }
+        assertTrue(authorized(event, contact(1, 0), cause = MissedDoseCause.NOT_ACKNOWLEDGED).contactIds.isEmpty()) // Invalid id: never planned.
         rejects { AuthorizedDesignees.none(0) }
     }
 

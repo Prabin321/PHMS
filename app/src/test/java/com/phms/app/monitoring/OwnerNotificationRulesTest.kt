@@ -77,7 +77,7 @@ class OwnerNotificationRulesTest {
     @Test
     fun expiryFinalizesOnlyIdleOwnerDeliveriesWithoutAnAttempt() {
         val event = MonitoringEvent.VitalOutOfLimit(1, 42, 0, "HEART_RATE", t0 - 1_000, t0)
-        val plan = EventDeliveryPlan.forEvent(event, AuthorizedDesignees.fromOwnerScopedQuery(1, setOf(5)), setOf(DeliveryChannel.DESIGNEE_SMS))
+        val plan = EventDeliveryPlan.forEvent(event, authorized(event, contact(1, 5, email = false)))
         val (owner, sms) = DeliveryRules.initialRecords(plan)
         assertEquals(DeliveryState.Skipped(0, SkipCode.EXPIRED, t0 + 9), DeliveryRules.expire(owner, t0 + 9)!!.state)
         assertNull(DeliveryRules.expire(sms, t0 + 9)) // Other channels are never expired.

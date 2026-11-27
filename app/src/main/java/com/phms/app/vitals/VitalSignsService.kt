@@ -284,6 +284,8 @@ internal class VitalSignsService(
         VitalSaveResult.SessionEnded
     } catch (_: SQLiteException) {
         VitalSaveResult.Failed
+    } catch (_: com.phms.app.monitoring.MonitoringStorageUnavailable) {
+        VitalSaveResult.Failed // Designee lookup failed inside the reading's transaction: nothing was saved.
     }
 
     private suspend fun guardedLimits(block: suspend () -> VitalLimitsSaveResult): VitalLimitsSaveResult = try {

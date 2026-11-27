@@ -90,6 +90,17 @@ internal interface MonitoringDao {
     """)
     suspend fun expiryCandidates(now: Long, cutoff: Long, afterId: Long, limit: Int): List<AlertDeliveryWithEvent>
 
+    /**
+     * Designee Stage 3: [ownerId]'s outstanding (PENDING or IN_FLIGHT) deliveries of [channel] to
+     * [recipientKey], for invalidation when that contact changes. Owner-scoped through the parent alert.
+     */
+    @Query("""
+        $DELIVERY_WITH_ALERT
+        WHERE a.userId = :ownerId AND d.recipientKey = :recipientKey AND d.channel = :channel AND d.state IN ('PENDING', 'IN_FLIGHT')
+        ORDER BY d.id
+    """)
+    suspend fun outstandingDesigneeDeliveries(ownerId: Long, recipientKey: String, channel: String): List<AlertDeliveryWithEvent>
+
     /** Whether any owner-local delivery is still waiting or in flight (no ids or owners are returned). */
     @Query("SELECT EXISTS(SELECT 1 FROM alert_deliveries WHERE channel = 'LOCAL_NOTIFICATION' AND state IN ('PENDING', 'IN_FLIGHT'))")
     suspend fun hasWaitingLocalDeliveries(): Boolean

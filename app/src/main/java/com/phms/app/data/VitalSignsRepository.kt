@@ -5,6 +5,9 @@ import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionDisplay
 import com.phms.app.session.SessionSnapshot
 import com.phms.app.monitoring.EventDeliveryPlan
+import com.phms.app.monitoring.AuthorizedDesignees
+import com.phms.app.monitoring.DesigneeDirectory
+import com.phms.app.monitoring.MonitoringEvent
 import com.phms.app.monitoring.MonitoringEventWriter
 import kotlinx.coroutines.flow.Flow
 
@@ -34,7 +37,9 @@ import kotlinx.coroutines.flow.Flow
  */
 internal class VitalSignsRepository(
     private val database: PhmsDatabase,
-    private val session: SessionBinding
+    private val session: SessionBinding,
+    /** Designee Stage 3: emergency contacts are resolved inside the reading's transaction. */
+    private val designees: DesigneeDirectory = RoomDesigneeDirectory(database)
 ) {
     /** The signed-in account this repository reads and writes for. */
     val userId = session.userId
@@ -170,6 +175,15 @@ internal class VitalSignsRepository(
                 val result = MonitoringRecorder.recordInTransaction(database, plan)
                 guard()
                 return result
+            }
+
+            /** The owner's eligible designees for [event], read inside this transaction (session-checked before and after). */
+            override suspend fun designeesFor(event: MonitoringEvent): AuthorizedDesignees {
+                guard()
+                require(event.userId == userId) { "Event belongs to another account" }
+                val resolved = AuthorizedDesignees.resolve(designees, event)
+                guard()
+                return resolved
             }
         }
     }

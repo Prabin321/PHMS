@@ -31,8 +31,8 @@ internal object MonitoringRecorder {
     }
 
     /**
-     * Designee Delivery Stage 1 integration point (no production caller yet; callers use
-     * [AuthorizedDesignees.none] until contact storage exists). Resolves [event]'s designees from
+     * Designee Delivery integration point, used since Stage 3 by missed doses and by scheduling- and
+     * dose-time conflicts (Vital Signs resolves through its transaction writer). Resolves [event]'s designees from
      * [directory] for the event's persisted owner, inside this same transaction, then records the
      * event with the owner notification and one PENDING delivery per eligible contact channel.
      * Deliveries are planned only here, when the alert is first recorded: a contact added or

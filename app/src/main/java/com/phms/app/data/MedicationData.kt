@@ -1,14 +1,14 @@
 package com.phms.app.data
 
 import androidx.room.withTransaction
-import com.phms.app.monitoring.AuthorizedDesignees
 import com.phms.app.monitoring.ConflictTrigger
 import com.phms.app.monitoring.DemoInteractionSource
+import com.phms.app.monitoring.DesigneeDirectory
+import com.phms.app.monitoring.MissedDoseCause
 import com.phms.app.monitoring.InteractionSource
 import com.phms.app.monitoring.MedicationId
 import com.phms.app.monitoring.MedicationName
 import com.phms.app.monitoring.MonitoringEventWriter
-import com.phms.app.monitoring.EventDeliveryPlan
 import com.phms.app.monitoring.MonitoringEvent
 import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionDisplay
@@ -228,7 +228,8 @@ internal object MedicationDoses {
      */
     suspend fun finish(
         database: PhmsDatabase, id: Long, ownerId: Long, status: String, nowMillis: Long,
-        authorize: () -> Unit = {}
+        authorize: () -> Unit = {},
+        designees: DesigneeDirectory = RoomDesigneeDirectory(database)
     ): Finish {
         require(status in FINAL_STATUSES) { "Not a final dose status" }
         require(nowMillis > 0) { "Invalid time" }
@@ -241,7 +242,10 @@ internal object MedicationDoses {
             if (status == TAKEN_SELF_REPORTED) dao.recordAcknowledgement(id, ownerId, nowMillis)
             if (status in MISSED_STATUSES) { // Overdue-undelivered and taken doses record no Monitoring event.
                 val event = MonitoringEvent.MissedDose(ownerId, id, record.created, nowMillis)
-                MonitoringRecorder.recordInTransaction(database, EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(ownerId)))
+                // Designee Stage 3: the persisted owner's eligible contacts, in this transaction. Only an
+                // unanswered-reminder miss qualifies by default; a self-reported miss stays owner-only.
+                val cause = if (status == MISSED_UNACKNOWLEDGED) MissedDoseCause.NOT_ACKNOWLEDGED else MissedDoseCause.SELF_REPORTED
+                MonitoringRecorder.recordInTransaction(database, event, designees, missedDoseCause = cause)
             }
             val next = ReminderSchedule.decode(record.details)?.let { schedule ->
                 schedule.next(record.created, nowMillis, MedicationReminderPolicy.WINDOW_MILLIS)?.let { at ->
@@ -265,7 +269,8 @@ internal object MedicationDoses {
 internal class MedicationRepository(
     private val database: PhmsDatabase,
     private val session: SessionBinding,
-    private val interactions: InteractionSource = DemoInteractionSource
+    private val interactions: InteractionSource = DemoInteractionSource,
+    private val designees: DesigneeDirectory = RoomDesigneeDirectory(database)
 ) {
     val userId: Long get() = session.userId
     private val dao = database.careDao()
@@ -343,7 +348,7 @@ internal class MedicationRepository(
                 var alerts = 0
                 for (finding in current.lifeThreateningFindingsFor(saved.id)) {
                     val event = finding.toEvent(userId, ConflictTrigger.AtScheduling(MedicationId(saved.id)), nowMillis, nowMillis)
-                    if (MonitoringRecorder.recordInTransaction(database, EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(userId))) ==
+                    if (MonitoringRecorder.recordInTransaction(database, event, designees) ==
                         MonitoringEventWriter.RecordResult.RECORDED) alerts++
                 }
                 session.requireCurrent() // Throwing here rolls the medicine and its alerts back.
@@ -360,7 +365,7 @@ internal class MedicationRepository(
 
     private suspend fun finish(id: Long, status: String, nowMillis: Long): MedicationDoses.Finish {
         session.requireCurrent()
-        return MedicationDoses.finish(database, id, userId, status, nowMillis) { session.requireCurrent() }
+        return MedicationDoses.finish(database, id, userId, status, nowMillis, authorize = { session.requireCurrent() }, designees = designees)
     }
 
     private suspend fun <T> authorizedWrite(write: suspend () -> T): T {

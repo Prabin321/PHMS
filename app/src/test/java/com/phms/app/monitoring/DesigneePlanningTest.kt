@@ -144,4 +144,19 @@ class DesigneePlanningTest {
         for (secret in listOf(PHONES[0], emailOf(5), DesigneeMessageText.SMS_BODY)) assertFalse(printed.contains(secret))
         assertNull(MonitoringStorageUnavailable().cause)
     }
+
+    @Test
+    fun aContactChangeInvalidatesOutstandingDesigneeDeliveriesWithoutAnAttempt() {
+        val plan = EventDeliveryPlan.forEvent(vital, authorized(vital, contact(1, 5)))
+        val (owner, sms) = DeliveryRules.initialRecords(plan)
+        assertEquals(DeliveryState.Skipped(0, SkipCode.DESIGNEE_OPTED_OUT, t + 9), DeliveryRules.invalidate(sms, SkipCode.DESIGNEE_OPTED_OUT, t + 9)!!.state)
+        val held = (DeliveryRules.claim(sms, t, 60_000, RetryPolicy()) as ClaimResult.Claimed).record
+        // In flight (even with a live lease): the claimed attempt counts, never before its claim time.
+        assertEquals(DeliveryState.Skipped(1, SkipCode.DESIGNEE_NOT_AUTHORIZED, t), DeliveryRules.invalidate(held, SkipCode.DESIGNEE_NOT_AUTHORIZED, t - 5)!!.state)
+        assertEquals(null, DeliveryRules.invalidate(owner, SkipCode.DESIGNEE_OPTED_OUT, t)) // Owner notifications untouched.
+        val done = DeliveryRecord(sms.identity, DeliveryState.Completed(1, DeliveryOutcome.HandedOff, t))
+        assertEquals(null, DeliveryRules.invalidate(done, SkipCode.DESIGNEE_OPTED_OUT, t)) // A completed handoff stays as it happened.
+        assertThrows(IllegalArgumentException::class.java) { DeliveryRules.invalidate(sms, SkipCode.CHANNEL_UNAVAILABLE, t) }
+        assertThrows(IllegalArgumentException::class.java) { DeliveryState.Skipped(0, SkipCode.NO_ADDRESS_FOR_CHANNEL, t) } // Still needs an attempt.
+    }
 }

@@ -1732,3 +1732,103 @@ It states that saving a contact sends nothing, and it opens no app.
   - a relevance window for pending designee deliveries;
   - the final message wording;
   - MON-002 "or" versus "and".
+
+## Designee Delivery Stage 3: Monitoring producers create designee deliveries (`feature/designee-delivery`, over `28190ca`)
+
+Every production Monitoring producer now plans designee deliveries from the real `RoomDesigneeDirectory`. **The rows are PENDING handoffs in the existing `alert_deliveries` outbox. Nothing opens, sends or delivers them yet:** the Alerts-screen handoff is the next stage, and the owner worker never touches designee rows. An outbox row is not a sent message. Room v11 is unchanged, and no dependency or permission was added.
+
+**Which events create designee deliveries:**
+
+| Producer (all call sites) | Designee rows? |
+| --- | --- |
+| Vital Signs: a new out-of-limit reading (`VitalSignsService.record`) and an edit that enters the out-of-limit state (`edit`) | Yes |
+| Vital Signs: a normal reading, or an edit that stays out of limits | No (no event, as before) |
+| Missed dose after five accepted, unanswered reminders (`MISSED_UNACKNOWLEDGED`, reminder engine → `MedicationDoses.finish`) | Yes |
+| Missed dose recorded by the user (`markMissed`, `MISSED_SELF_REPORTED`) | No: owner alert only, until the team approves `DesigneeAlertPolicy(selfReportedMissedDoses = true)` |
+| Overdue dose (fewer than five reminders delivered) | No (no Monitoring event at all, unchanged) |
+| Life-threatening demonstration conflict at scheduling (`scheduleDose`) | Yes |
+| Life-threatening demonstration conflict at dose time (`DoseInteractionChecks.run`, also used by the sweep and the reminder engine) | Yes |
+| Moderate demonstration conflicts | No (never recorded as alerts) |
+
+The conflict classifications are still PHMS's four demonstration pairs, not clinical facts. A designee row for a conflict means "a demonstration warning was recorded", nothing more.
+
+**How it is wired.**
+- **Vital Signs:** the transaction-bound writer gains `MonitoringEventWriter.designeesFor(event)`. The default is none, for writers without a directory. In `VitalSignsRepository` it resolves through its injected directory (default `RoomDesigneeDirectory`), with the writer's guard (thread, open transaction, current session) before and after. `Mon004Recording` uses the writer's designees unless given some explicitly.
+- **Medication:** `MedicationDoses.finish`, `MedicationRepository` and `DoseInteractionChecks` take a `DesigneeDirectory` (default `RoomDesigneeDirectory`). They record through `MonitoringRecorder.recordInTransaction(database, event, directory, missedDoseCause = …)`. `finish` derives the cause from the stored status (`MISSED_UNACKNOWLEDGED` → `NOT_ACKNOWLEDGED`, otherwise `SELF_REPORTED`).
+- **Unchanged:** reminder counting, overdue handling, dose-check state and the interaction logic.
+- **One queue:** no production path builds an owner-only plan any more, and there is still one queue.
+
+**Guarantees.**
+- **Persisted owner:** contacts are resolved for the event's owner. That is the stored row's `userId` for background reminders and dose checks, which use no login, and the authorized session's account for interactive saves, whose final session check still guards the transaction.
+- **Same transaction, consistent snapshot:** contacts are read inside the transaction that records the alert and its deliveries. Room write transactions are serialized, so a concurrent contact edit commits entirely before or after and cannot interleave.
+- **Atomic:**
+  - a directory failure (`MonitoringStorageUnavailable`) or a delivery-insert failure rolls back the reading, dose status, successor dose, new medicine or dose-check state together with the alert;
+  - Vital Signs reports it as `Failed` (newly mapped), and Medication callers already treat it as a storage failure;
+  - a logout after the designee rows are written still rolls everything back.
+- **Eligibility:** Stage 1's rule at the event's detection time:
+  - per-channel consent recorded at or before detection;
+  - revoked, deleted, foreign and malformed contacts excluded;
+  - one delivery per contact and channel, and one per shared address.
+- **No backfill:** contacts added later never receive earlier alerts. Later revocation, deletion, address change or re-consent is enforced again at handoff (Stage 2).
+- **Deduplication:** unchanged (owner + event key; event + channel + recipient). Repeated callbacks, duplicate finalization, the sweep and repeated dose checks add no rows.
+- **Privacy:** rows contain only `contact:{id}`, never a number, address or name.
+- **Owner notifications:** unchanged; the worker posts exactly the owner rows, and designee rows stay untouched.
+- **Account deletion:** cascades contacts, alerts and deliveries.
+
+**Tests.** Instrumented `DesigneeProducersTest` (10, real in-memory Room, real directory):
+- **Vital Signs:**
+  - normal versus out-of-limit;
+  - SMS-only, e-mail-only and both, with revoked, malformed and foreign contacts excluded and no contact data in Monitoring rows;
+  - edit transitions;
+  - no contacts, and the owner worker unchanged;
+  - rollback on a directory failure, a delivery-insert failure and a logout after the designee inserts, plus a stale login after an account switch.
+- **Missed doses:**
+  - five unanswered reminders, then missed, with repeated callbacks and duplicate finalization adding nothing;
+  - self-reported and overdue doses excluded;
+  - a missed transition rolled back by a directory failure, then recovered.
+- **Conflicts:**
+  - a life-threatening scheduling conflict included, a moderate one excluded, and a failed lookup saving neither the medicine nor its alert;
+  - a life-threatening dose-time conflict, with the check left pending on failure, then checked once with no duplicates from repeat runs or the sweep.
+- **Accounts and timing:** consent after detection not planned; no backfill; accounts never share contacts; deletion cascades.
+
+**Still not done:** the Alerts-screen handoff (listing pending designee rows, opening the composer, honest result wording). COMM-005 and the designee parts of MON-002 to MON-004 stay unticked.
+
+### Stage 3 corrections after the Codex review
+
+**HIGH: an old delivery could reach a replacement address.**
+- **The gap:** with timestamps only, an address changed and re-consented at the alert's own detection millisecond, or after the clock moved back, still satisfied "consent at or before detection". The old `contact:{id}` delivery would then have been handed to the new address.
+- **The fix, durable invalidation in Room v11:**
+  - Every contact mutation in `DesigneeRepository` finalizes, **in its own transaction**, that contact's outstanding (PENDING or IN_FLIGHT) designee deliveries (`AlertDeliveryStore.invalidateDesignee`, `DeliveryRules.invalidate`).
+  - It does so only on the affected channels: a channel counts as affected when its destination, consent time or the revocation changed. A rename affects none and rewrites nothing.
+  - **Codes:** revocation, consent change and address change give `SKIPPED / DESIGNEE_OPTED_OUT`; deletion gives `SKIPPED / DESIGNEE_NOT_AUTHORIZED`. These are existing skip codes; the only rule change is that they may now be recorded without an attempt (generation 0), as `EXPIRED` already could. There is no new state or column.
+  - **Unchanged rows:** completed handoffs and owner notifications are never touched, and identities are unchanged. Deliveries are scoped through the parent alert's owner, so another account's rows are never affected.
+- **The timestamp rule remains** as a second check, but correctness no longer depends on the clock: revocation followed by re-consent, at any time, never revives an earlier delivery.
+
+**Concurrent edit and handoff: the synchronization boundary.** The database alone cannot order a contact edit against an external Android activity launch, so there is an explicit in-process gate (`DesigneeMutationGate`, one `Mutex`):
+- **The handoff** claims first, outside the gate, so a second tap still returns `IN_PROGRESS` immediately. It then holds the gate from its final reads (contact, then delivery) through the synchronous launch and the recorded result.
+- **Contact mutations** hold the same gate around their whole transaction, including the invalidation.
+
+A handoff requested for a row already invalidated this way reports `NotAuthorized(code)` (the contact changed, was revoked or was deleted), not "already finished", so the Stage 4 screen can say why.
+
+So exactly one of two orders happens:
+1. **The edit commits first.** The handoff's final delivery read sees the row invalidated and opens nothing (`NotAuthorized`). This holds even for an IN_FLIGHT claim: the edit finalizes it.
+2. **The handoff runs first.** It opens the composer with the earlier, still-consented destination and records `HANDED_OFF` before the edit can begin. The edit then leaves that completed row as it happened.
+
+**Remaining limits, stated rather than claimed away:**
+- The gate is per process. PHMS is the only writer of contacts and has one process, so this covers every path today.
+- The gate cannot stop what the user does *inside* an already-opened composer (that is outside PHMS).
+- A crash after the launch but before the result is recorded leaves an IN_FLIGHT row that a later edit invalidates. That is at-least-once and truthful: nothing is ever recorded as sent.
+
+**MEDIUM: Medication rollback tested at the designee-insert boundary.** A real SQLite trigger aborts the first *designee* `alert_deliveries` insert, after the alert and the owner delivery were inserted. The tests prove:
+- **Missed dose** (reminder engine, daily schedule): the dose status, alert, owner and designee rows, and successor dose all roll back, and the reminder count is kept. The retry records exactly one event, one set of three deliveries and one successor; repeats add nothing.
+- **Dose-time conflict:** the alert and its rows roll back and the check stays `pending`. After the dose is finalized (taken), the production sweep (`MedicationReminderEngine.sweepDoseChecks`) records it once and marks it checked, with no duplicate on a second sweep.
+- **A contact edit racing a missed-dose transaction** waits for it (Room serializes the writes). The alert is planned from the pre-edit snapshot, and the edit then invalidates only the changed channel.
+- **An account switch during a Medication save,** after its designee rows were written, commits nothing. A stale login's self-reported miss is refused.
+
+**LOW:** the emulator checklist now states consistently that Stage 3 creates PENDING designee SMS and email handoff rows, exposes no composer action, sends or confirms nothing, and that Stage 4 makes them actionable.
+
+**Tests added for the review:**
+- **JVM `DesigneePlanningTest` (+1):** the invalidation rule.
+- **JVM `DesigneeHandoffProcessorTest` (+2):** an invalidated in-flight delivery is never opened; the gate is held through the launch and the result.
+- **Instrumented `DesigneeInvalidationTest` (7):** see the scenarios above.
+- **Instrumented `DesigneeProducersTest` (+4):** the Medication insert-failure, recovery, race and account-switch tests.

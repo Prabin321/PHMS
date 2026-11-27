@@ -4,7 +4,10 @@ import android.database.SQLException
 import androidx.room.withTransaction
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.phms.app.monitoring.DeliveryChannel
 import com.phms.app.monitoring.DesigneeContact
+import com.phms.app.monitoring.DesigneeMutationGate
+import com.phms.app.monitoring.SkipCode
 import com.phms.app.monitoring.DesigneeDestinations
 import com.phms.app.monitoring.DesigneeDirectory
 import com.phms.app.monitoring.MonitoringStorageUnavailable
@@ -14,6 +17,8 @@ import com.phms.app.session.SessionSnapshot
 import com.phms.app.validatedPhoneNumber
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /*
@@ -268,10 +273,13 @@ internal class RoomDesigneeDirectory(database: PhmsDatabase) : DesigneeDirectory
 internal class DesigneeRepository(
     private val database: PhmsDatabase,
     private val session: SessionBinding,
+    /** Shared with the handoff processor: a contact change never commits mid-handoff ([DesigneeMutationGate]). */
+    private val gate: Mutex = DesigneeMutationGate.mutex,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) {
     val userId: Long get() = session.userId
     private val dao = database.careDao()
+    private val deliveries = AlertDeliveryStore(database)
 
     sealed interface Result {
         data class Saved(val contact: StoredDesignee) : Result
@@ -327,8 +335,9 @@ internal class DesigneeRepository(
             val sms = DesigneeValidation.consentAt(valid.smsConsent, current.smsConsentAt, valid.phoneE164 == current.phoneE164, current.revoked, now)
             val email = DesigneeValidation.consentAt(valid.emailConsent, current.emailConsentAt, valid.email == current.email, current.revoked, now)
             val revokedAt = if (current.revoked && sms == null && email == null) current.revokedAt else null
-            save(row, current.copy(name = valid.name, phoneE164 = valid.phoneE164, email = valid.email,
-                smsConsentAt = sms, emailConsentAt = email, revokedAt = revokedAt, revision = current.revision + 1))
+            val next = current.copy(name = valid.name, phoneE164 = valid.phoneE164, email = valid.email,
+                smsConsentAt = sms, emailConsentAt = email, revokedAt = revokedAt, revision = current.revision + 1)
+            save(row, next).also { if (it is Result.Saved) invalidateChanged(current, next, now) }
         }
     }
 
@@ -338,14 +347,39 @@ internal class DesigneeRepository(
         val current = DesigneeRecords.decode(row) ?: return@authorizedWrite Result.Changed
         if (current.revision != expectedRevision) return@authorizedWrite Result.Changed
         if (current.revoked) return@authorizedWrite Result.Saved(current)
-        save(row, current.copy(smsConsentAt = null, emailConsentAt = null, revokedAt = nowMillis(), revision = current.revision + 1))
+        val now = nowMillis()
+        val next = current.copy(smsConsentAt = null, emailConsentAt = null, revokedAt = now, revision = current.revision + 1)
+        save(row, next).also { if (it is Result.Saved) invalidateChanged(current, next, now) }
     }
 
     /**
      * Deletes contact [id] (also an unreadable one). Its id is never reused, so pending handoffs
      * to it are skipped as not authorized. Returns false if it was already gone.
      */
-    suspend fun delete(id: Long): Boolean = authorizedWrite { dao.deleteDesignee(id, userId) == 1 }
+    suspend fun delete(id: Long): Boolean = authorizedWrite {
+        val deleted = dao.deleteDesignee(id, userId) == 1
+        if (deleted) {
+            val now = nowMillis()
+            for (channel in DESIGNEE_CHANNELS) deliveries.invalidateDesignee(userId, id, channel, SkipCode.DESIGNEE_NOT_AUTHORIZED, now)
+        }
+        deleted
+    }
+
+    /**
+     * Designee Stage 3: in the contact change's own transaction, finalizes the contact's outstanding
+     * deliveries on every channel whose destination, consent or authorization changed, so an earlier
+     * alert can never be handed to a new address, a restored contact or a re-given consent, whatever
+     * the clock says. A rename alone changes no channel and invalidates nothing.
+     */
+    private suspend fun invalidateChanged(before: StoredDesignee, after: StoredDesignee, now: Long) {
+        val revocationChanged = before.revokedAt != after.revokedAt
+        if (revocationChanged || before.phoneE164 != after.phoneE164 || before.smsConsentAt != after.smsConsentAt) {
+            deliveries.invalidateDesignee(userId, before.id, DeliveryChannel.DESIGNEE_SMS, SkipCode.DESIGNEE_OPTED_OUT, now)
+        }
+        if (revocationChanged || before.email != after.email || before.emailConsentAt != after.emailConsentAt) {
+            deliveries.invalidateDesignee(userId, before.id, DeliveryChannel.DESIGNEE_EMAIL, SkipCode.DESIGNEE_OPTED_OUT, now)
+        }
+    }
 
     private suspend fun save(row: CareRecord, next: StoredDesignee): Result {
         val encoded = DesigneeRecords.encode(next)
@@ -360,13 +394,17 @@ internal class DesigneeRepository(
                 (valid.email != null && other.email?.equals(valid.email, ignoreCase = true) == true)
         }
 
-    private suspend fun <T> authorizedWrite(write: suspend () -> T): T {
+    private suspend fun <T> authorizedWrite(write: suspend () -> T): T = gate.withLock {
         session.requireCurrent()
-        return database.withTransaction {
+        database.withTransaction {
             session.requireCurrent()
             val result = write()
-            session.requireCurrent() // Throwing here rolls the write back.
+            session.requireCurrent() // Throwing here rolls the write (and its invalidations) back.
             result
         }
+    }
+
+    private companion object {
+        val DESIGNEE_CHANNELS = DeliveryChannel.entries.filter { it.reachesDesignee }
     }
 }

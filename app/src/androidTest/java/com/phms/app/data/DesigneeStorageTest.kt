@@ -64,7 +64,7 @@ class DesigneeStorageTest {
 
     private fun repo(owner: Long, database: PhmsDatabase = db, clock: () -> Long = { now }): DesigneeRepository {
         session.login(owner)
-        return DesigneeRepository(database, checkNotNull(SessionBinding.of(session, owner)), clock)
+        return DesigneeRepository(database, checkNotNull(SessionBinding.of(session, owner)), nowMillis = clock)
     }
 
     private fun input(name: String = "Demo Contact", phone: String = "202-555-0101", email: String = "demo.contact@example.test", sms: Boolean = phone.isNotEmpty(), mail: Boolean = email.isNotEmpty()) =
@@ -268,7 +268,8 @@ class DesigneeStorageTest {
         contacts.revoke(other.id, 0)
         assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_OPTED_OUT), processor.handOff(first.getValue("DESIGNEE_SMS|contact:${other.id}"), alice, launcher))
         contacts.delete(other.id)
-        assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_NOT_AUTHORIZED), processor.handOff(first.getValue("DESIGNEE_EMAIL|contact:${other.id}"), alice, launcher))
+        // Since Stage 3 the revocation already invalidated both of its rows, so the later deletion finds none outstanding.
+        assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_OPTED_OUT), processor.handOff(first.getValue("DESIGNEE_EMAIL|contact:${other.id}"), alice, launcher))
         assertEquals(1, opened.size)
 
         // A new alert is planned from the contacts as they are now; a deleted contact's id is never reused.

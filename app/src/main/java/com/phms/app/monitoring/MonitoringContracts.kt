@@ -142,4 +142,10 @@ internal interface MonitoringEventWriter {
     val ownerId: Long
 
     suspend fun record(plan: EventDeliveryPlan): RecordResult
+
+    /**
+     * Designee Stage 3: the designees of this writer's owner eligible for [event], resolved inside
+     * the same transaction as [record]. The default is none (a writer with no contact directory).
+     */
+    suspend fun designeesFor(event: MonitoringEvent): AuthorizedDesignees = AuthorizedDesignees.none(event.userId)
 }

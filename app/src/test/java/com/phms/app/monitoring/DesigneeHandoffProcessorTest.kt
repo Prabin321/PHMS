@@ -301,4 +301,35 @@ class DesigneeHandoffProcessorTest {
         assertEquals(HandoffResult.Unavailable(UnavailableReason.NOT_FOUND), handOff(id))
         assertTrue(launcher.requests.isEmpty())
     }
+
+    @Test
+    fun aDeliveryInvalidatedByAContactChangeAfterTheClaimIsNeverOpened() {
+        val id = record().getValue("DESIGNEE_SMS|contact:5")
+        // The contact's number changes (and consent is re-confirmed at the same instant) after the claim.
+        seam = {
+            directory.replace(5) { it.copy(phoneE164 = PHONES[1], smsConsentAt = t0) }
+            val (row, detectedAt) = outbox.rows.getValue(id)
+            outbox.rows[id] = DeliveryRules.invalidate(row, SkipCode.DESIGNEE_OPTED_OUT, now)!! to detectedAt
+        }
+        assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_OPTED_OUT), handOff(id))
+        assertEquals(DeliveryState.Skipped(1, SkipCode.DESIGNEE_OPTED_OUT, t0), outbox.state(id))
+        assertTrue(launcher.requests.isEmpty()) // Never opened with the replacement number.
+    }
+
+    @Test
+    fun theGateIsHeldFromTheFinalChecksThroughTheRecordedResult() {
+        val id = record().getValue("DESIGNEE_SMS|contact:5")
+        val gate = kotlinx.coroutines.sync.Mutex()
+        var heldDuringLaunch = false
+        val probing = ComposerLauncher { heldDuringLaunch = gate.isLocked && !gate.tryLock(); LaunchResult.OPENED }
+        assertEquals(HandoffResult.ComposerOpened, runBlocking { DesigneeHandoffProcessor(outbox, directory, { now }, gate = gate).handOff(id, alice, probing) })
+        assertTrue(heldDuringLaunch) // A contact change could not have committed during the launch.
+        assertTrue(!gate.isLocked) // Released afterwards.
+        // A second tap and a lease-free claim never block on the gate (claims happen before it).
+        val other = record(MonitoringEvent.VitalOutOfLimit(alice, 43, 0, "HEART_RATE", t0, t0)).getValue("DESIGNEE_SMS|contact:5")
+        runBlocking { gate.lock() }
+        runBlocking { outbox.claim(other, now) }
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS), runBlocking { DesigneeHandoffProcessor(outbox, directory, { now }, gate = gate).handOff(other, alice, launcher) })
+        gate.unlock()
+    }
 }

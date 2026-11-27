@@ -4,6 +4,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /*
@@ -159,7 +160,9 @@ internal class DesigneeHandoffProcessor(
     private val directory: DesigneeDirectory,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     /** Test seam: runs between the claim and the final checks, where the contact, clock or account can change. */
-    private val beforeFinalCheck: suspend (deliveryId: Long) -> Unit = {}
+    private val beforeFinalCheck: suspend (deliveryId: Long) -> Unit = {},
+    /** Serializes this handoff's final checks, launch and result with contact changes ([DesigneeMutationGate]). */
+    private val gate: Mutex = DesigneeMutationGate.mutex
 ) {
     suspend fun handOff(deliveryId: Long, viewerId: Long, launcher: ComposerLauncher): HandoffResult {
         val before = try {
@@ -171,6 +174,7 @@ internal class DesigneeHandoffProcessor(
         if (record == null || record.ownerId != viewerId || !record.identity.channel.reachesDesignee) {
             return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND)
         }
+        (record.state as? DeliveryState.Skipped)?.code?.takeIf { it in CONTACT_CHANGE_CODES }?.let { return HandoffResult.NotAuthorized(it) }
         if (record.state.isFinal) return HandoffResult.Unavailable(UnavailableReason.ALREADY_FINISHED)
         val claim = try {
             attempts.claim(deliveryId, nowMillis())
@@ -186,9 +190,24 @@ internal class DesigneeHandoffProcessor(
         }
         check(token.delivery == record.identity) { "Claimed another delivery" }
 
+        try {
+            beforeFinalCheck(deliveryId) // May suspend arbitrarily; outside the gate.
+            gate.lock() // Contact changes wait from here until this attempt's result is recorded.
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { releaseQuietly(deliveryId, token) }
+            throw cancelled
+        }
+        try {
+            return checkLaunchAndRecord(deliveryId, record, token, launcher)
+        } finally {
+            gate.unlock()
+        }
+    }
+
+    /** Runs while holding [gate]: no contact change can commit between these reads, the launch and its recorded result. */
+    private suspend fun checkLaunchAndRecord(deliveryId: Long, record: DeliveryRecord, token: AttemptToken, launcher: ComposerLauncher): HandoffResult {
         val request: ComposerRequest
         try {
-            beforeFinalCheck(deliveryId)
             val owner = record.ownerId // Persisted owner, never the session.
             val contactId = (record.identity.recipient as Recipient.Designee).contactId
             val contact = directory.contact(owner, contactId)
@@ -196,6 +215,12 @@ internal class DesigneeHandoffProcessor(
             // ---- Final checks: synchronous from here to the launch. ----
             coroutineContext.ensureActive()
             if (current == null) return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND) // Account deleted or row malformed.
+            (current.record.state as? DeliveryState.Skipped)?.let { skipped ->
+                // Invalidated by a contact change (or deletion) since the claim: never opened.
+                if (skipped.code in CONTACT_CHANGE_CODES) {
+                    return HandoffResult.NotAuthorized(skipped.code)
+                }
+            }
             val now = nowMillis()
             if (!DeliveryRules.mayStartSend(current.record, token, now)) {
                 attempts.release(deliveryId, token, now) // Returned only if still ours; never opened.
@@ -259,5 +284,22 @@ internal class DesigneeHandoffProcessor(
     companion object {
         /** Long enough for one tap-to-launch, short enough that an interrupted claim frees quickly. */
         const val HANDOFF_LEASE_MILLIS = 60_000L
+
+        /** Skips that mean "the contact changed, was revoked or was deleted": reported as [HandoffResult.NotAuthorized]. */
+        private val CONTACT_CHANGE_CODES = setOf(SkipCode.DESIGNEE_OPTED_OUT, SkipCode.DESIGNEE_NOT_AUTHORIZED)
     }
+}
+
+/**
+ * Designee Stage 3: the in-process synchronization boundary between a contact change and a handoff.
+ * [DesigneeHandoffProcessor] holds [mutex] from its final reads through the composer launch and the
+ * recorded result; `DesigneeRepository` holds it around every contact mutation's transaction (which
+ * also invalidates that contact's outstanding deliveries). So a contact edit commits either before
+ * the final reads (the handoff then sees the invalidated row and opens nothing) or after the result
+ * is recorded (the handoff used the earlier, still-consented destination, and the edit does not
+ * touch the completed row). Never held across a suspension that waits for the user, and never nested.
+ * It covers this app process only, which is the only writer of contacts.
+ */
+internal object DesigneeMutationGate {
+    val mutex = Mutex()
 }

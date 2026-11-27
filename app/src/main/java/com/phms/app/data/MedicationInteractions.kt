@@ -1,10 +1,9 @@
 package com.phms.app.data
 
 import androidx.room.withTransaction
-import com.phms.app.monitoring.AuthorizedDesignees
 import com.phms.app.monitoring.ConflictFinding
 import com.phms.app.monitoring.ConflictTrigger
-import com.phms.app.monitoring.EventDeliveryPlan
+import com.phms.app.monitoring.DesigneeDirectory
 import com.phms.app.monitoring.MonitoringEventWriter
 import com.phms.app.monitoring.InteractionCheck
 import com.phms.app.monitoring.MedicationPair
@@ -189,7 +188,11 @@ internal object InteractionPolicy {
  * - Checked: never checked again, so no new events after completion.
  * - Legacy rows with no state: an open (Recorded) dose is pending; a finished one is not required.
  */
-internal class DoseInteractionChecks(private val database: PhmsDatabase, source: InteractionSource) {
+internal class DoseInteractionChecks(
+    private val database: PhmsDatabase,
+    source: InteractionSource,
+    private val designees: DesigneeDirectory = RoomDesigneeDirectory(database)
+) {
     private val dao = database.careDao()
     private val checker = MedicationInteractionChecker(source)
 
@@ -218,7 +221,7 @@ internal class DoseInteractionChecks(private val database: PhmsDatabase, source:
                 val check = checker.checkDose(row.userId, dose, others)
                 val recorded = check.lifeThreatening.count { finding ->
                     val event = finding.toEvent(row.userId, ConflictTrigger.AtDoseTime(row.id), row.created, nowMillis)
-                    MonitoringRecorder.recordInTransaction(database, EventDeliveryPlan.forEvent(event, AuthorizedDesignees.none(row.userId))) ==
+                    MonitoringRecorder.recordInTransaction(database, event, designees) ==
                         MonitoringEventWriter.RecordResult.RECORDED
                 }
                 val next = if (check.unavailable.isEmpty()) DoseCheck.Checked(nowMillis) else {

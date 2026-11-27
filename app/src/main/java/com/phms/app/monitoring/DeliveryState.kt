@@ -50,12 +50,18 @@ internal sealed interface DeliveryState {
     }
 
     /**
-     * Attempt [generation] found it cannot succeed for [code]. For [SkipCode.EXPIRED], [generation]
-     * is the number of attempts already made (0 if none): expiry itself is not an attempt.
+     * Attempt [generation] found it cannot succeed for [code]. For a skip decided without an attempt
+     * ([SkipCode.EXPIRED], or a designee delivery invalidated by a contact change:
+     * [SkipCode.DESIGNEE_OPTED_OUT], [SkipCode.DESIGNEE_NOT_AUTHORIZED]), [generation] is the number
+     * of attempts already made (0 if none).
      */
     data class Skipped(val generation: Int, val code: SkipCode, val at: Long) : DeliveryState {
         init {
-            require((generation >= 1 || (generation == 0 && code == SkipCode.EXPIRED)) && at >= 0) { "Invalid skip" }
+            require((generation >= 1 || (generation == 0 && code in WITHOUT_ATTEMPT)) && at >= 0) { "Invalid skip" }
+        }
+
+        companion object {
+            val WITHOUT_ATTEMPT = setOf(SkipCode.EXPIRED, SkipCode.DESIGNEE_OPTED_OUT, SkipCode.DESIGNEE_NOT_AUTHORIZED)
         }
     }
 
@@ -267,6 +273,24 @@ internal object DeliveryRules {
             else -> nowMillis
         }
         return record.copy(state = DeliveryState.Skipped(made, SkipCode.EXPIRED, at))
+    }
+
+    /**
+     * Designee Stage 3: finalizes an outstanding designee delivery as SKIPPED with [code] because its
+     * contact changed (destination, channel consent or authorization) or was deleted, so it can never
+     * be handed to the contact's new state. PENDING keeps its attempt count; IN_FLIGHT (whatever its
+     * lease) counts its claimed attempt, so the claim holder's later checks or result find it final.
+     * Null for owner notifications and final rows.
+     */
+    fun invalidate(record: DeliveryRecord, code: SkipCode, nowMillis: Long): DeliveryRecord? {
+        require(nowMillis >= 0) { "Invalid time" }
+        require(code == SkipCode.DESIGNEE_OPTED_OUT || code == SkipCode.DESIGNEE_NOT_AUTHORIZED) { "Not a contact-change code" }
+        if (!record.identity.channel.reachesDesignee) return null
+        return when (val state = record.state) {
+            is DeliveryState.Pending -> record.copy(state = DeliveryState.Skipped(state.attemptsMade, code, nowMillis))
+            is DeliveryState.InFlight -> record.copy(state = DeliveryState.Skipped(state.generation, code, maxOf(nowMillis, state.claimedAt)))
+            else -> null
+        }
     }
 
     /** Deliveries that may be claimed now, oldest first (stable by owner, event and target). Uses persisted owners only. */

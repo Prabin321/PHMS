@@ -11,6 +11,7 @@ import com.phms.app.monitoring.DeliveryRules
 import com.phms.app.monitoring.FailureCode
 import com.phms.app.monitoring.OwnerNotificationExpiry
 import com.phms.app.monitoring.RetryPolicy
+import com.phms.app.monitoring.SkipCode
 
 /**
  * Durable delivery attempts for background processing (no worker runs yet). It uses persisted
@@ -213,6 +214,30 @@ internal class AlertDeliveryStore(
         }
         return expired
     }
+
+    /**
+     * Designee Stage 3: finalizes [ownerId]'s outstanding [channel] deliveries to contact [contactId]
+     * as SKIPPED / [code] ([DeliveryRules.invalidate]). Meant to run inside the transaction that
+     * changes or deletes the contact, so the change and the invalidation commit together. Malformed
+     * rows are quarantined. Returns how many were invalidated.
+     */
+    suspend fun invalidateDesignee(ownerId: Long, contactId: Long, channel: DeliveryChannel, code: SkipCode, nowMillis: Long): Int =
+        database.withTransaction {
+            require(channel.reachesDesignee) { "Not a designee channel" }
+            val key = MonitoringRowMapper.recipientKey(com.phms.app.monitoring.Recipient.Designee(contactId))
+            var invalidated = 0
+            for (row in dao.outstandingDesigneeDeliveries(ownerId, key, channel.name)) {
+                val record = MonitoringRowMapper.deliveryRecord(row)
+                if (record == null) {
+                    dao.quarantineDelivery(row.delivery.id, row.delivery.rowVersion)
+                    continue
+                }
+                val next = DeliveryRules.invalidate(record, code, nowMillis) ?: continue
+                check(save(row.delivery, next)) { "Delivery changed during its contact's transaction" } // Rolls the contact change back.
+                invalidated++
+            }
+            invalidated
+        }
 
     /** The delivery and its parent alert's read state and detection time, or null if missing or malformed. */
     suspend fun current(deliveryId: Long): Current? {

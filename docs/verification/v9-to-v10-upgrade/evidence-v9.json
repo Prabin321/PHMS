@@ -1,0 +1,44 @@
+{
+  "userVersion": 9,
+  "identityHash": "cbe9256e3b47e4dff548b7ebe481dd9a",
+  "rowCounts": {
+    "users": 2,
+    "login_logs": 2,
+    "doctors": 2,
+    "medicine_types": 10,
+    "food": 2,
+    "daily_plan": 1,
+    "weight": 1,
+    "notes": 2,
+    "note_details": 1,
+    "vital_signs": 6,
+    "vital_limits": 3
+  },
+  "rowsSha256": "27a18380f1079a6882ce73cac03bddfddde3da13b842df1d39488d7630e5608e",
+  "baseSchemaSha256": "ee2d22976c467f5c1eaed52c3c61a92eb1d420a94846e961c7f8419cf2e69211",
+  "users": [
+    {
+      "id": "1",
+      "loginId": "AliceVit09",
+      "phoneText": "+12025550111",
+      "phoneExtension": "9",
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "0",
+      "failedResetCount": "1",
+      "resetLocked": false
+    },
+    {
+      "id": "2",
+      "loginId": "BobVitals9",
+      "phoneText": "+14155550142",
+      "phoneExtension": null,
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "1",
+      "failedResetCount": "0",
+      "resetLocked": false
+    }
+  ],
+  "createdBy": "unmodified app classes at the installed build"
+}

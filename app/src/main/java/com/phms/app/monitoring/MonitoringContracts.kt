@@ -1,11 +1,9 @@
 package com.phms.app.monitoring
 
 /*
- * Notification text and the future persistence contract. Phase 1 defines them only: nothing
- * here posts a notification or writes to the database, and there is no production
- * implementation of [MonitoringEventWriter]. The existing VitalAlertHandoff.NotIntegrated remains
- * the only production no-op until Phase 2. The guarantees below are requirements on the Phase 2
- * implementation, not properties of any code that exists today.
+ * Notification text and the persistence contract. Since Phase 2B (proposed Room v10) the only
+ * [MonitoringEventWriter] implementation is the private, transaction-bound writer inside
+ * `VitalSignsRepository.VitalsTransaction`, used for MON-004. No notification is posted yet.
  */
 
 /** Text for a device notification. Plain strings; no Android types. */
@@ -80,9 +78,10 @@ internal class EventDeliveryPlan private constructor(val event: MonitoringEvent,
 }
 
 /**
- * Phase 2 persistence contract for Monitoring events (MON-004 first). **Not implemented.**
+ * Persistence contract for Monitoring events. Implemented for MON-004 by the transaction-bound
+ * writer in `VitalSignsRepository` (proposed Room v10).
  *
- * The Phase 2 implementation must:
+ * Implementations must:
  * - be obtainable only as a receiver inside an authorized, owner-scoped Room transaction (like
  *   `VitalSignsRepository.VitalsTransaction`): private, bound to that transaction and its thread,
  *   rejecting every call after the transaction ends, from another thread, or after the session

@@ -895,3 +895,104 @@ It never contains measured values, units, limits, medicine names, interaction de
 - `POST_NOTIFICATIONS` and the notification channel (manifest approval).
 - Draining due deliveries with `DeliveryRules`/`LocalNotificationPlan`.
 - Designees and `AlertSender` (Communication); the COMM-005 e-mail/SMS approach.
+
+## Monitoring Phase 2B, durable MON-004 on a PROPOSED Room v10 (`feature/monitoring-room-v10`, from `5a81580`)
+
+**Provisional version.** Room **v10** here is a proposal developed on an isolated branch. Prabin and Mark have not confirmed the next migration number, so it is **not reserved**, must not be merged as-is, and will be renumbered or combined with their schema changes when the sequence is coordinated. Before this work every local and remote branch was at v9 (migrations through `MIGRATION_8_9`); no conflicting v10 existed.
+
+**Schema (`MIGRATION_9_10`, additive only; SQL identical to the exported `10.json`; all v9 tables unchanged):**
+- **`alerts`:**
+  - Columns: `id`; `userId` (FK `users` CASCADE); `type`; `eventKey`; `sourceId`; `sourceRevision`; `sourceCode`; `occurredAt` (signed); `detectedAt`; `urgency`; `seenAt`/`dismissedAt` (nullable).
+  - Indexes: unique (`userId`, `eventKey`), plus (`userId`, `detectedAt`).
+- **`alert_deliveries`:**
+  - Columns: `id`; `alertId` (FK `alerts` CASCADE); `channel`; `recipientKey`; `state` (PENDING, IN_FLIGHT, COMPLETED, SKIPPED, EXHAUSTED, QUARANTINED); `attempts` (attempts made, or the attempt's generation); `nextAttemptAt`; `claimedAt`/`leaseUntil`; `lastFailureCode`; `resultCode`; `finishedAt`; `rowVersion`.
+  - **No `userId` column.** A delivery's owner is always its parent alert's `userId`. A delivery therefore cannot belong to a different account than its alert: a "Bob-owned delivery of Alice's alert" cannot be written at all. Deleting an account cascades users → alerts → alert_deliveries.
+  - Indexes: unique (`alertId`, `channel`, `recipientKey`), plus (`state`, `nextAttemptAt`) and (`state`, `leaseUntil`).
+- **No health details:** only owner ids, opaque source ids, timestamps and structured codes. No values, units, limits, names or free text.
+
+**Implemented.**
+- **MON-004 recording in the reading's transaction.** `VitalSignsRepository.VitalsTransaction` gains a private `monitoring: MonitoringEventWriter` with the same guards as the other operations (open flag, owning thread, active Room transaction, session check).
+  - `VitalSignsService.record` (new out-of-limit reading) and `edit` (only an in→out transition) call `Mon004Recording.recordInTransaction` inside `inTransaction`. The alert and its owner-notification delivery commit or roll back with the reading, and the final in-transaction session check stays the authorization point.
+  - Insert-or-ignore on the unique (owner, event key) index is the deduplication authority; deliveries are inserted only with a new alert.
+  - An alert persistence failure rolls back the reading (the save reports `Failed`).
+  - The post-commit `VitalAlertHandoff` is now only a wake-up hint: production passes `VitalAlertHandoff.NoDeliveryWorker` because no worker exists yet.
+- **`MonitoringRowMapper`:** validating, untrusted-row mapping. Malformed rows map to null, so they are never shown or claimed. These include:
+  - bad state combinations, unknown codes and rows that do not round-trip;
+  - an event key that does not match its source;
+  - read-state inconsistencies.
+
+  Deliveries are always read joined to their **whole parent alert** (columns prefixed `alert_`). The mapper first requires the joined alert to be the row that `alertId` names and to be a valid alert itself. Only then does it take the owner and event identity from that parent, so a delivery of a malformed alert is itself malformed. Only MON-004 vital events are persistable so far.
+- **`MonitoringRepository`** (Alerts screen; session-bound like Vital Signs):
+  - Owner-scoped, newest-first observation as session-tagged snapshots.
+  - `markSeen`/`dismiss` use the Phase 2A reducer and a **conditional, owner-scoped update** (it writes only if `seenAt`/`dismissedAt` still match what was read), with session checks before the write and at the end of its transaction.
+- **`AlertsScreen`** (dashboard **Alerts** card and drawer entry, in place of "Monitoring · Coming soon"):
+  - Renders only `SessionDisplay.displayed()` via the Phase 2A `AlertsList`, with a "Show dismissed" toggle.
+  - A render-time gate shows only "Your session ended" after logout, expiry, an account switch or a re-login.
+  - Read state persists across restarts.
+  - On-screen note: alerts to contacts are not sent yet.
+- **`AlertDeliveryStore`** (background-ready; no worker runs yet):
+  - Uses persisted owners only (the parent alert's `userId`); each `Claimed` result carries that `ownerId`.
+  - **Claim:** the pure `DeliveryRules.claim` decision, saved as a **compare-and-set on `rowVersion`** inside a transaction, so concurrent claims yield exactly one winner, including across separate Room instances on one file. It recovers expired leases (the expired attempt counts as made) and persists budget exhaustion.
+  - **Complete:** accepted only from the current generation's token (stale, unmatched and duplicate results write nothing), then saved as a compare-and-set. It schedules retries and records completed, skipped and exhausted states durably.
+
+**Delivery queue (`claimDue`).**
+- **Selection:** candidates are PENDING rows with `nextAttemptAt <= now`, and IN_FLIGHT rows with `leaseUntil <= now` (or a missing lease, which is malformed), **whatever their attempt budget**.
+- **Order and paging:** rows are ordered by due time (`readyAt`: the retry time for PENDING, the lease expiry for IN_FLIGHT), then by `id`. Pages come through a keyset cursor (`readyAt`, `id`), and the cursor only moves forward. A scan stops when `limit` rows are claimed, a page is empty, or `maxScan` candidates have been examined (default 1,000, in pages of 50), so it always terminates. Later scans resume naturally, because resolved rows leave the queue.
+- **Resolution:** every candidate is resolved as it is met, so no class of row can starve the queue:
+  - **claimed;**
+  - **finalized as `EXHAUSTED`** when its budget is used: a PENDING row at `maxAttempts`, or an **expired final attempt**;
+  - **`QUARANTINED`** when it does not validate, including a malformed parent alert. A compare-and-set takes it out of the queue with its other columns kept for diagnosis. It is never decoded into a delivery, claimed or sent.
+- The result is a `ClaimBatch`: the claims plus counts of exhausted, quarantined, lost-race and scanned rows.
+
+**Leases and clocks.**
+- **Pre-send check:** a worker must call `isLeaseCurrent(deliveryId, token, now)` (pure rule `DeliveryRules.mayStartSend`) immediately before any external send, and must not send when it returns false. It is true only for the current in-flight generation, with `claimedAt <= now < leaseUntil`. The check narrows, but cannot close, the window in which a lease expires mid-send.
+- **Late results:** a result that arrives after its lease expired but **before** any reclaim is still accepted, because the attempt may have reached its target, so recording what happened beats a blind retry. Once another attempt has been claimed, the older result is rejected as `STALE_ATTEMPT`.
+- **Clock rollback:** a completion time earlier than the claim is clamped to the claim time. A final state is never recorded before its attempt began, and retry times are computed from the clamped time.
+- **Overflow:** lease and retry arithmetic saturates at `Long.MAX_VALUE`. A claim at exactly `Long.MAX_VALUE` is rejected, because no lease could end after it.
+- **No exactly-once claim:** processing is at-least-once. A target can occasionally receive a duplicate, and no delivery timing is guaranteed.
+
+**Tests (instrumented).**
+- `MonitoringDeliveryQueueTest` (raw SQL and two Room instances):
+  - **Ownership:** there is no owner column, so an Alice alert with a Bob-owned delivery cannot be written; Bob's owner-scoped query cannot reach it; claims carry the parent's owner.
+  - **Integrity:** orphan inserts and updates are rejected by the foreign key; a valid owner-matched raw insert still works; deletion cascades with `foreign_key_check` clean.
+  - **Malformed parents:** deliveries of alerts with a bad urgency, unknown type, inconsistent read state or a mismatched key are quarantined, never claimed.
+  - **Queue:** a full page of malformed rows followed by valid due rows; over-budget rows finalized with valid rows behind them claimed; an expired final attempt recovered as exhausted; due-time-then-id ordering independent of insertion order; a bounded, resumable scan; 4 competing scanners with no duplicate successful claims.
+  - **Leases:** a late result accepted until a reclaim, then rejected as stale; the pre-send check; completion clamped to the claim time; `Long.MAX_VALUE` lease saturation and the rejected last instant; exactly one winner per attempt across two Room instances on one file.
+- `MonitoringPersistenceTest` covers, through the real service and repository path:
+  - success committing the reading, the alert and its delivery together; a failure at the **delivery** write committing none of the three; a logout landing **after the delivery insert** but before the final authorization committing none of the three;
+  - v9→v10 migration preserving users, a 1900 reading and limits, with no retroactive alerts; fresh v10 cascade foreign keys;
+  - an alert created in the reading transaction with one owner delivery; a historical reading's alert time;
+  - alert-table failure rolling back the reading; an ended session saving nothing;
+  - in→out→out→in→out producing two alerts; 8 concurrent edits producing one alert; duplicate keys rejected by the database (including raw SQL);
+  - writer owner binding and escape (after its transaction and inside another);
+  - owner-scoped, persistent and conditional read state; a logged-out repository blocked; account deletion cascades;
+  - competing claims with one winner; lease expiry and stale results; retry and exhaustion persistence; malformed rows never claimed.
+- `AlertsScreenTest`: persisted alerts, mark seen and dismiss persisted, show dismissed, the empty state, and logout, account switch and re-login clearing the screen.
+- `AlertsNavigationTest`: Vital Signs out-of-limit reading → dashboard Alerts card → mark seen → drawer Alerts → logout.
+- The existing migration and Vital Signs tests were updated for v10 and the extra statements in the reading transaction. Tests whose names still said "Version9" were renamed to "CurrentVersion".
+- JVM `DeliveryLeaseBoundaryTest`: covers the pre-send rule, late results, completion clamping and the `Long.MAX_VALUE` boundary.
+
+**Authentic v9 → v10 upgrade (`docs/verification/v9-to-v10-upgrade/`).**
+- **Baseline:** the unmodified `5a81580` app (Room v9), built from `git archive` with only the fixture tests added.
+- **Populate:** on a clean emulator, it filled its real `phms.db` through its own production classes, covering all eleven v9 tables for two accounts, including vital readings and custom limits.
+- **Upgrade:** this branch's app was then installed over it with `adb install -r` (no uninstall, no data deletion). The production open path migrated the file.
+- **Results:**
+  - every v9 row and definition is unchanged (same row SHA-256);
+  - only the two Monitoring tables and their five indexes were added, empty;
+  - both accounts sign in with their original passwords;
+  - vitals and custom limits are served by the v10 classes;
+  - a new out-of-limit reading records an alert with its delivery;
+  - deleting an account cascades through vitals, limits, alerts and deliveries.
+- **Retained:** command outputs and non-sensitive evidence (counts, hashes, flags) only. No database copies or credential bytes are kept.
+- **Limits:** one emulator run with fixture data. Migration time on large databases was not measured, and the run must be repeated if v10 is renumbered.
+
+**Still incomplete. MON-004 is NOT complete:** its SRA post-condition requires the alert to be "shown to the user **and sent to designees through Communication**".
+- No designee delivery: Communication, emergency contacts and `AlertSender` don't exist.
+- No device notification: no WorkManager worker, `POST_NOTIFICATIONS` permission or notification channel. Owner deliveries stay `PENDING` in the database.
+- MON-001, MON-002 and MON-003 are not implemented (they depend on Mark's Medication data).
+
+**Dependencies.**
+- **Prabin and Mark:** the final migration number and order (and any combined schema change).
+- **Mark:** medication ids, `dose_events` and the missed-dose operation for MON-002/003.
+- **Communication:** designees, the account-scoped designee query and `AlertSender`.
+- **Team:** approval for the WorkManager dependency and the notification permission.

@@ -129,7 +129,8 @@ internal object DeliveryRules {
      * used, for example because maxAttempts was lowered, the delivery becomes [DeliveryState.Exhausted].
      */
     fun claim(record: DeliveryRecord, nowMillis: Long, leaseMillis: Long, policy: RetryPolicy): ClaimResult {
-        require(nowMillis >= 0) { "Invalid time" }
+        // At Long.MAX_VALUE no lease could end after the claim, so that clock value is rejected.
+        require(nowMillis >= 0 && nowMillis < Long.MAX_VALUE) { "Invalid time" }
         require(leaseMillis > 0) { "Lease must be positive" }
         val attemptsMade = when (val state = record.state) {
             is DeliveryState.Pending -> {
@@ -146,12 +147,31 @@ internal object DeliveryRules {
             return ClaimResult.BudgetExhausted(record.copy(state = DeliveryState.Exhausted(maxOf(attemptsMade, 1), nowMillis)))
         }
         val generation = attemptsMade + 1 // attemptsMade < maxAttempts <= Int.MAX_VALUE, so no overflow.
-        val leaseUntil = if (nowMillis > Long.MAX_VALUE - leaseMillis) Long.MAX_VALUE else nowMillis + leaseMillis
+        val leaseUntil = if (nowMillis > Long.MAX_VALUE - leaseMillis) Long.MAX_VALUE else nowMillis + leaseMillis // Saturates; still > nowMillis.
         val claimed = record.copy(state = DeliveryState.InFlight(generation, nowMillis, leaseUntil))
         return ClaimResult.Claimed(claimed, AttemptToken(record.identity, generation))
     }
 
-    /** Applies the [outcome] reported by [token] at [nowMillis]. Only the current in-flight attempt is accepted. */
+    /**
+     * Whether the holder of [token] may start (or continue) the external send at [nowMillis]: the
+     * attempt is still the in-flight one and its lease has not expired. A worker checks this
+     * immediately before each send and must not send once it is false, because another worker may
+     * then reclaim the delivery. This narrows, but cannot remove, the window for a duplicate.
+     */
+    fun mayStartSend(record: DeliveryRecord, token: AttemptToken, nowMillis: Long): Boolean {
+        val state = record.state
+        return token.delivery == record.identity && state is DeliveryState.InFlight &&
+            state.generation == token.generation && nowMillis >= state.claimedAt && nowMillis < state.leaseUntil
+    }
+
+    /**
+     * Applies the [outcome] reported by [token] at [nowMillis]. Only the current in-flight attempt
+     * is accepted. A result that arrives after its lease expired but before any reclaim is still
+     * accepted (the attempt may have reached its target, so recording what happened is better than
+     * a blind retry); once another attempt has been claimed, the older result is rejected as stale.
+     * A [nowMillis] earlier than the claim (clock rollback) is clamped to the claim time, so a
+     * final state is never recorded before its attempt began.
+     */
     fun complete(record: DeliveryRecord, token: AttemptToken, outcome: DeliveryOutcome, nowMillis: Long, policy: RetryPolicy): AttemptResult {
         require(nowMillis >= 0) { "Invalid time" }
         require(outcome.isValidFor(record.identity.channel)) { "Outcome is not possible for this channel" }
@@ -160,7 +180,7 @@ internal object DeliveryRules {
             is DeliveryState.InFlight -> when {
                 token.generation < state.generation -> AttemptResult.Rejected(record, RejectReason.STALE_ATTEMPT)
                 token.generation > state.generation -> AttemptResult.Rejected(record, RejectReason.NO_ACTIVE_ATTEMPT)
-                else -> AttemptResult.Accepted(record.copy(state = resolve(state.generation, outcome, nowMillis, policy)))
+                else -> AttemptResult.Accepted(record.copy(state = resolve(state.generation, outcome, maxOf(nowMillis, state.claimedAt), policy)))
             }
             else -> repeatOrReject(record, state, token.generation, outcome)
         }

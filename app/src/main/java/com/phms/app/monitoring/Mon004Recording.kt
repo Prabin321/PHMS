@@ -3,10 +3,10 @@ package com.phms.app.monitoring
 import com.phms.app.vitals.VitalOutOfLimitEvent
 
 /**
- * The single MON-004 integration point (Phase 2A: defined and tested, **not yet called** by
- * production code; `VitalSignsService` still passes `VitalAlertHandoff.NotIntegrated`).
+ * The single MON-004 integration point. Since Phase 2B (proposed Room v10) `VitalSignsService`
+ * calls it inside `VitalSignsRepository.inTransaction` with the transaction-bound writer.
  *
- * Phase 2 wiring, once Room v10 exists:
+ * How it works:
  * 1. Inside `VitalSignsRepository.inTransaction { ... }`, right after the reading is inserted or
  *    updated and the existing in→out transition rule says the reading entered the out-of-limit
  *    state, `VitalSignsService` calls [recordInTransaction] with the transaction-bound writer

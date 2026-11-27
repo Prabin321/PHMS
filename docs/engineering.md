@@ -1832,3 +1832,127 @@ So exactly one of two orders happens:
 - **JVM `DesigneeHandoffProcessorTest` (+2):** an invalidated in-flight delivery is never opened; the gate is held through the launch and the result.
 - **Instrumented `DesigneeInvalidationTest` (7):** see the scenarios above.
 - **Instrumented `DesigneeProducersTest` (+4):** the Medication insert-failure, recovery, race and account-switch tests.
+
+## Designee Delivery Stage 4: Alerts-screen composer handoffs (`feature/designee-delivery`, over `d404420`)
+
+The owner can now hand each pending designee delivery to the device's own Messages or e-mail app from the Alerts screen. **PHMS never sends anything.** A successful handoff means only that the composer opened with the recipient and the generic PHMS message filled in, recorded as `HANDED_OFF`. "Sent", "delivered" and "received" are never claimed and cannot be observed. Nothing launches automatically, from a notification or from WorkManager. Room v11 is unchanged, no dependency or permission was added, and there is no new queue.
+
+**Screen.** The Alerts screen has an "Emergency contact messages" section, from `DesigneeHandoffRepository` through a `SessionDisplay`:
+- **Rows:** one per designee delivery of this account, showing the channel and the contact's current name ("Text message to …", "Email to …"), the alert's generic title and time, and a truthful status.
+- **Action:** only a fresh PENDING row whose contact still exists offers a button ("Open messaging app" / "Open email app").
+- **Statuses:**
+  - "Not opened yet."
+  - "Opened your … app with the prepared message. PHMS cannot confirm it was sent."
+  - not offered because the consent or details changed, the contact was removed, there is no valid address, or the alert is more than 24 hours old;
+  - interrupted too many times.
+- **Dismissed alerts:** finished rows of a dismissed alert are hidden unless "Show dismissed" is selected. A row that can still be opened is always shown.
+- **The note:** PHMS never sends by itself, the user decides whether to send, and nothing can be confirmed.
+
+**Tap flow.**
+1. **Login check:** the current login is required. The repository refuses a stale login.
+2. **One at a time:** the button is disabled while a request runs, and the processor's claim makes any second request `IN_PROGRESS`.
+3. **Ownership:** `DesigneeHandoffProcessor` checks that the alert's persisted owner is the viewer, and refuses another account's delivery as `NOT_FOUND`.
+4. **Expiry:** a handoff 24 hours old or more is finalized as `SKIPPED / EXPIRED` and nothing opens.
+5. **Claim and gate:** the processor claims (60-second lease), then holds `DesigneeMutationGate`. It re-reads the contact (ownership, revocation, channel consent, destination) and the delivery, which may have been invalidated by a contact edit.
+6. **Login check at the last instant:** the launcher wrapper re-checks that this login is still current immediately before the launch. If not, the result is `NOT_STARTED`, the claim is released and no attempt is spent.
+7. **Launch:** `AndroidComposerLauncher` needs a resumed Activity and uses `ACTION_SENDTO` (`smsto:` / `mailto:`, one URI-encoded recipient, the generic text).
+8. **Results:**
+   - opened: `HANDED_OFF`;
+   - no app installed: released, retryable, with "No … app is installed";
+   - storage failure: nothing opened, "Could not open it right now".
+
+**Expiration (24 hours, documented and conservative).** `DesigneeHandoffExpiry` reuses `OwnerNotificationExpiry`'s window and rule: age is measured from detection, exactly 24 hours is expired, and a future detection time counts as age 0.
+- **Rule:** `DeliveryRules.expireHandoff` finalizes PENDING rows, and IN_FLIGHT rows only after their lease expires, as `SKIPPED / EXPIRED` without an attempt. The owner's notification keeps its own rule.
+- **When it runs:** expiry is applied on every tap and, owner-scoped, whenever the Alerts screen is shown (`expireStale`). The worker never touches designee rows.
+- **The alert itself** stays in the app.
+
+**Recovery.**
+- A claim interrupted before the launch is released, or bounded by the lease.
+- "Opened but not recorded" is reported as such and may be offered again (at-least-once).
+- Missing apps and storage failures spend nothing.
+- Contact edits, revocation and deletion skip outstanding rows (Stage 3).
+
+**Tests.**
+- **JVM:**
+  - `DesigneeHandoffPresentationTest` (3): which rows can be opened; every state's wording; that no message or status claims sent, delivered or received (whole-word check); that rows contain no destination.
+  - `DesigneeHandoffProcessorTest` (+1): the 24-hour boundary; expiry while claimed; that it stays expired.
+- **Instrumented `DesigneeHandoffScreenTest` (5, real Room, recording launcher):**
+  - listing and a tap opening the composer once with the right recipient and generic text, recorded `HANDED_OFF`, not offered again;
+  - a missing app (row PENDING, 0 attempts), an expired alert (finalized when the screen opens) and a revoked contact;
+  - dismissal hiding finished rows only, with the owner's notification untouched;
+  - logout hiding everything and refusing a stale login;
+  - five concurrent requests giving one launch; another account refused; a logout between claim and launch spending nothing; storage failure and recovery.
+- **Instrumented `DesigneeHandoffJourneyTest` (1, the full emulator journey with the REAL launcher):**
+  1. a new account adds an emergency contact on the screen (both consents);
+  2. records an out-of-limit heart rate in Vital Signs;
+  3. opens Alerts, which shows "Text message to …" and "Email to …";
+  4. taps "Open messaging app", and `dumpsys` shows `com.google.android.apps.messaging` on top;
+  5. taps "Open email app", and `com.google.android.gm` is on top.
+
+  Both rows end `COMPLETED / HANDED_OFF` with one attempt. Send is never pressed. See `docs/verification/designee-handoff/`.
+
+**Remaining SRA gaps (still unticked).**
+- **COMM-005:** "delivered to the designees" can't be observed, and PHMS does not send automatically. The SRA's emulator constraint ("opening the correct app with the information filled in") is what is demonstrated.
+- **MON-002 to MON-004:** the designee parts exist only through this user-initiated handoff.
+- **Open decisions:**
+  - MON-002 "or" versus "and";
+  - self-reported misses (off);
+  - the message wording and whether to include the user's name;
+  - automatic SMS (not planned);
+  - emergency contacts in Communication (COMM-003);
+  - contacts in the encrypted backup.
+
+### Stage 4 corrections after the Codex review
+
+**HIGH: interrupted handoffs are recoverable in the UI.**
+- **Two IN_FLIGHT states:** the screen now tells a live claim from an abandoned one.
+  - lease live: "Opening… Please wait.", with no button;
+  - lease expired, the alert inside 24 hours and the contact still present: "Opening was interrupted. Nothing is recorded as opened; you can try again.", with a button.
+- **Lease expiry is never shown as success.** The processor stays the authority: a tap reclaims the delivery as a new generation, under the existing rules.
+- **Refreshing:**
+  - on every resume (`LocalLifecycleOwner`, `ON_RESUME`): rows are re-evaluated and `expireStale` runs;
+  - while the screen stays visible: a ticker wakes at the next time-based change (`DesigneeHandoffPresentation.nextChangeAt`: a lease end or the 24-hour boundary), re-checking at most once a second, and only while some row can still change.
+
+**HIGH: a live handoff can no longer lose its generation.**
+- **The cause:** the claim used to be taken before `DesigneeMutationGate`. A request paused after its launch could outlive its lease, and a second request could then reclaim and open a second composer.
+- **The fix:**
+  - `DesigneeHandoffProcessor.handOff` now does read-only pre-checks, then acquires the gate, then (still holding it) re-reads, expires or claims, runs the final checks, launches and records the result.
+  - A second request waits at most `gateWaitMillis` (5 s, by polling `tryLock`, so no lock leaks on cancellation and no thread is blocked). If the first is still running, it reports `IN_PROGRESS` without claiming.
+  - `DesigneeHandoffRepository.expireStale` also holds the gate, so expiry never finalizes a row a live handoff is completing.
+  - Contact edits already held it.
+- **Bounds and authority:** the gate is held only for the claim, two reads, a synchronous launch and one write. Generation, lease and compare-and-set stay the durable authority across processes.
+- **Process death:** exactly-once launch of an external app **cannot** be guaranteed across it. If PHMS dies after Android accepted the launch but before `HANDED_OFF` was written, the lease later expires and the handoff is offered again ("Opening was interrupted"). That is at-least-once and truthful: nothing is ever recorded as opened that was not, and nothing as sent.
+
+**MEDIUM: the session authorization point is the launch itself.**
+- **Main-thread section:** the final checks and the launch run as one synchronous block on the main thread (`launchContext`, `Dispatchers.Main.immediate`). This also fixes a latent off-main launch when a coroutine resumed on Room's thread.
+- **`AndroidComposerLauncher.launchAuthorized`:**
+  1. refuses off the main thread, and when the Activity is finishing or not RESUMED (paused or stopped);
+  2. then calls `startActivity` inside `SessionBinding.runIfCurrent`.
+- **The session lock:** `runIfCurrent` is a new additive method on `SessionManager` and `LoginViewModel`. It holds the session manager's lock while checking the stamp (account plus login generation) and the idle deadline, and while `startActivity` runs. So a logout, account switch or idle expiry either takes effect first (`NOT_STARTED`, claim released unspent) or waits until the launch has returned.
+- **No extension:** nothing in the handoff calls `recordInteraction`, so a handoff never extends the session. The app's existing touch handling still counts a tap as activity, as for every screen.
+- **Remaining boundary:** this covers PHMS's own session. What the other app does after `startActivity` is outside it.
+
+**MEDIUM: evidence.**
+- **Automated, for SMS:** the journey reads the real Google Messages composer through `UiAutomation`'s accessibility tree (not OCR). It shows the recipient and has exactly the generic SMS text in its field; the test then clears the field, so no draft is retained.
+- **Email:** Gmail on this emulator has no account and closes its composer, so the email prefill is proven at the intent level (`DesigneeHandoffRoomTest`), plus Gmail having been started. A manual procedure with a test-only account is documented. `docs/verification/designee-handoff/README.md` separates what is automated from what is manual.
+
+**Tests added for the review.**
+- **JVM:**
+  - `DesigneeHandoffPresentationTest` (+1): live versus expired lease, the 24-hour boundary, `nextChangeAt`.
+  - `DesigneeHandoffProcessorTest` (+1, 1 rewritten): authorization refused at the launch; a second request during a live handoff past its lease gets `IN_PROGRESS` and never steals it; abandoned-claim recovery.
+- **`DesigneeHandoffConcurrencyTest` (3, real Room, latches):**
+  - A holds after Android accepted its launch; the clock passes its lease; B gets `IN_PROGRESS` and the row stays generation 1; A completes `HANDED_OFF`; one launch in total;
+  - an expiry sweep waits for a live completion and does not overwrite it;
+  - an abandoned claim is recovered after its lease, and its stale result is rejected.
+- **`DesigneeHandoffLifecycleTest` (7, real `ComponentActivity`):**
+  - an interrupted handoff waits for its lease, then becomes retryable on screen, and a double tap opens one composer (generation 2);
+  - reopening Alerts after the lease offers the retry;
+  - resuming after 24 hours finalizes durably;
+  - logout, account switch and idle expiry at the last moment refused at the launch, and off-main refused;
+  - a paused Activity never even asks for authorization;
+  - a logout from another thread waits for the authorized section;
+  - a valid launch, and an idle expiry while a request is pending, opening nothing and spending nothing.
+- **Rewritten (the old scenario is now impossible by design):**
+  - `DesigneeInvalidationTest`: an edit during a live claim waits, and an abandoned claim is invalidated;
+  - `DesigneeHandoffScreenTest`: the logout-while-pending case.
+- **`DesigneeHandoffJourneyTest`:** now verifies the Messages prefill.

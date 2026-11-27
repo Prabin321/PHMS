@@ -293,6 +293,24 @@ internal object DeliveryRules {
         }
     }
 
+    /**
+     * Designee Stage 4: finalizes a designee handoff whose alert is 24 hours old or more
+     * ([DesigneeHandoffExpiry]) as SKIPPED / EXPIRED without an attempt: PENDING keeps its count,
+     * IN_FLIGHT only once its lease has expired (that attempt counts). Null otherwise (owner
+     * notifications keep [expire]; final rows and live leases are untouched).
+     */
+    fun expireHandoff(record: DeliveryRecord, detectedAt: Long, nowMillis: Long): DeliveryRecord? {
+        require(nowMillis >= 0) { "Invalid time" }
+        if (!record.identity.channel.reachesDesignee || !DesigneeHandoffExpiry.isExpired(detectedAt, nowMillis)) return null
+        return when (val state = record.state) {
+            is DeliveryState.Pending -> record.copy(state = DeliveryState.Skipped(state.attemptsMade, SkipCode.EXPIRED, nowMillis))
+            is DeliveryState.InFlight ->
+                if (state.leaseUntil <= nowMillis) record.copy(state = DeliveryState.Skipped(state.generation, SkipCode.EXPIRED, maxOf(nowMillis, state.claimedAt)))
+                else null
+            else -> null
+        }
+    }
+
     /** Deliveries that may be claimed now, oldest first (stable by owner, event and target). Uses persisted owners only. */
     fun due(records: Collection<DeliveryRecord>, nowMillis: Long, policy: RetryPolicy): List<DeliveryRecord> =
         records.filter { isClaimable(it, nowMillis, policy) }.sortedWith(

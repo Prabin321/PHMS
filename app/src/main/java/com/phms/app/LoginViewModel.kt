@@ -31,6 +31,8 @@ internal class LoginViewModel(application: Application) : AndroidViewModel(appli
 
     fun sessionStamp(userId: Long): SessionStamp? = session.stampFor(userId)
     fun isCurrentSession(stamp: SessionStamp?): Boolean = session.isCurrent(stamp)
+    /** See [com.phms.app.session.SessionManager.runIfCurrent]. */
+    fun runIfCurrentSession(stamp: SessionStamp?, block: () -> Unit): Boolean = session.runIfCurrent(stamp, block)
 
     var loading by mutableStateOf(false)
         private set

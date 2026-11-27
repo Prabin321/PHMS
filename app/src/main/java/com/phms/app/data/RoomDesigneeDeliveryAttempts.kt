@@ -63,6 +63,8 @@ internal class RoomDesigneeDeliveryAttempts(
         store.release(deliveryId, token, nowMillis, restoredFailure = FailureCode.TIMEOUT) is AlertDeliveryStore.ReleaseOutcome.Released
     }
 
+    override suspend fun expire(deliveryId: Long, nowMillis: Long): Boolean = storage { store.expireDesignee(deliveryId, nowMillis) }
+
     private inline fun <T> storage(block: () -> T): T = try {
         block()
     } catch (failure: SQLException) {

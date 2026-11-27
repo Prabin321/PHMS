@@ -70,6 +70,14 @@ class DesigneeHandoffProcessorTest {
             rows[deliveryId] = released to detectedAt
             return true
         }
+
+        override suspend fun expire(deliveryId: Long, nowMillis: Long): Boolean {
+            guard("expire")
+            val (record, detectedAt) = rows[deliveryId] ?: return false
+            val expired = DeliveryRules.expireHandoff(record, detectedAt, nowMillis) ?: return false
+            rows[deliveryId] = expired to detectedAt
+            return true
+        }
     }
 
     /** Stands in for Android: records each request and answers with [result]. */
@@ -85,7 +93,8 @@ class DesigneeHandoffProcessorTest {
     private val directory = FakeDesigneeDirectory(contact(alice, 5), contact(bob, 9))
     private val launcher = FakeLauncher()
     private var seam: suspend (Long) -> Unit = {}
-    private val processor = DesigneeHandoffProcessor(outbox, directory, { now }, { seam(it) })
+    private val gate = kotlinx.coroutines.sync.Mutex()
+    private val processor = DesigneeHandoffProcessor(outbox, directory, { now }, { seam(it) }, gate = gate, gateWaitMillis = 0)
 
     /** Plans [event] with the directory as it is now and stores its deliveries as ids 1, 2, ... in plan order. */
     private fun record(event: MonitoringEvent = MonitoringEvent.VitalOutOfLimit(alice, 42, 0, "HEART_RATE", t0 - 1_000, t0)): Map<String, Long> {
@@ -208,20 +217,25 @@ class DesigneeHandoffProcessorTest {
         seam = { now += lease }
         assertEquals(HandoffResult.Unavailable(UnavailableReason.LEASE_LOST), handOff(id))
         assertEquals(pending(), outbox.state(id))
-        // Expired and reclaimed by another handoff meanwhile: the old attempt opens nothing.
+        // A second request while the first is still running (even past its lease) cannot reclaim it.
         var inner: HandoffResult? = null
         seam = {
             seam = {}
             now += lease
             inner = processor.handOff(id, alice, launcher)
         }
-        assertEquals(HandoffResult.Unavailable(UnavailableReason.LEASE_LOST), handOff(id))
-        assertEquals(HandoffResult.ComposerOpened, inner)
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.LEASE_LOST), handOff(id)) // The first gives its expired claim back.
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS), inner) // Never stole its generation.
+        assertTrue(launcher.requests.isEmpty())
+        // An abandoned claim (the app died) is reclaimed only once its lease expired, as a new generation.
+        runBlocking { outbox.claim(id, now) }
+        now += lease
+        assertEquals(HandoffResult.ComposerOpened, handOff(id))
         assertEquals(1, launcher.requests.size)
         val done = outbox.state(id) as DeliveryState.Completed
-        assertEquals(2, done.generation) // The abandoned first claim counts as made (existing lease rule).
+        assertEquals(DeliveryState.Completed(2, DeliveryOutcome.HandedOff, now), done) // The abandoned claim counted as attempt 1 (existing lease rule).
         // A stale generation's result can never overwrite the recorded one.
-        val stale = AttemptToken(outbox.rows.getValue(id).first.identity, 1)
+        val stale = AttemptToken(outbox.rows.getValue(id).first.identity, done.generation - 1)
         assertTrue(!runBlocking { outbox.complete(id, stale, DeliveryOutcome.Skipped(SkipCode.DESIGNEE_OPTED_OUT), now) })
         assertEquals(done, outbox.state(id))
     }
@@ -317,19 +331,53 @@ class DesigneeHandoffProcessorTest {
     }
 
     @Test
-    fun theGateIsHeldFromTheFinalChecksThroughTheRecordedResult() {
+    fun theGateIsHeldFromTheClaimThroughTheRecordedResult() {
         val id = record().getValue("DESIGNEE_SMS|contact:5")
-        val gate = kotlinx.coroutines.sync.Mutex()
         var heldDuringLaunch = false
         val probing = ComposerLauncher { heldDuringLaunch = gate.isLocked && !gate.tryLock(); LaunchResult.OPENED }
         assertEquals(HandoffResult.ComposerOpened, runBlocking { DesigneeHandoffProcessor(outbox, directory, { now }, gate = gate).handOff(id, alice, probing) })
         assertTrue(heldDuringLaunch) // A contact change could not have committed during the launch.
         assertTrue(!gate.isLocked) // Released afterwards.
-        // A second tap and a lease-free claim never block on the gate (claims happen before it).
+        // While another handoff holds the gate, a request waits (bounded) and then reports IN_PROGRESS without claiming.
         val other = record(MonitoringEvent.VitalOutOfLimit(alice, 43, 0, "HEART_RATE", t0, t0)).getValue("DESIGNEE_SMS|contact:5")
         runBlocking { gate.lock() }
-        runBlocking { outbox.claim(other, now) }
-        assertEquals(HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS), runBlocking { DesigneeHandoffProcessor(outbox, directory, { now }, gate = gate).handOff(other, alice, launcher) })
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS),
+            runBlocking { DesigneeHandoffProcessor(outbox, directory, { now }, gate = gate, gateWaitMillis = 100).handOff(other, alice, launcher) })
+        assertEquals(pending(), outbox.state(other)) // Nothing claimed or spent.
         gate.unlock()
+    }
+
+    @Test
+    fun aHandoffTwentyFourHoursOldIsExpiredDurablyAndNeverOpened() {
+        val ids = record()
+        val day = DesigneeHandoffExpiry.MAX_AGE_MILLIS
+        now = t0 + day - 1
+        assertEquals(HandoffResult.ComposerOpened, handOff(ids.getValue("DESIGNEE_SMS|contact:5"))) // Just inside the window.
+        now = t0 + day // Exactly 24 hours: expired.
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.EXPIRED), handOff(ids.getValue("DESIGNEE_EMAIL|contact:5")))
+        assertEquals(DeliveryState.Skipped(0, SkipCode.EXPIRED, now), outbox.state(ids.getValue("DESIGNEE_EMAIL|contact:5")))
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.EXPIRED), handOff(ids.getValue("DESIGNEE_EMAIL|contact:5"))) // Stays expired.
+        assertEquals(1, launcher.requests.size)
+        // It turns 24 hours old while claimed: released unspent, then expired; nothing opened.
+        val late = record(MonitoringEvent.VitalOutOfLimit(alice, 43, 0, "HEART_RATE", now - 1, now)).getValue("DESIGNEE_SMS|contact:5")
+        seam = { now += day }
+        assertEquals(HandoffResult.Unavailable(UnavailableReason.EXPIRED), handOff(late))
+        assertEquals(DeliveryState.Skipped(0, SkipCode.EXPIRED, now), outbox.state(late))
+        assertEquals(1, launcher.requests.size)
+        // The owner's notification has its own rule and is never expired by a handoff.
+        assertEquals(null, DeliveryRules.expireHandoff(outbox.rows.getValue(ids.getValue("LOCAL_NOTIFICATION|owner")).first, t0, now))
+    }
+
+    @Test
+    fun anAuthorizationRefusedAtTheLaunchOpensNothingAndSpendsNothing() {
+        val id = record().getValue("DESIGNEE_SMS|contact:5")
+        var checkedAtLaunch = 0
+        val refused = runBlocking { processor.handOff(id, alice, launcher) { _ -> checkedAtLaunch++; false } } // Session ended at the last instant.
+        assertEquals(HandoffResult.NotStarted, refused)
+        assertEquals(1, checkedAtLaunch) // Asked exactly once, at the launch.
+        assertTrue(launcher.requests.isEmpty())
+        assertEquals(pending(), outbox.state(id))
+        assertEquals(HandoffResult.ComposerOpened, runBlocking { processor.handOff(id, alice, launcher) { block -> block(); true } })
+        assertEquals(1, launcher.requests.size)
     }
 }

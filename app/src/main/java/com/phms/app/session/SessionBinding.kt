@@ -27,10 +27,18 @@ internal class SessionBinding private constructor(
     private val authorized: () -> Boolean,
     /** Emits whenever the signed-in user or session deadline changes. */
     internal val changes: Flow<*>,
-    private val remainingIdleMillis: () -> Long?
+    private val remainingIdleMillis: () -> Long?,
+    private val exclusive: (() -> Unit) -> Boolean
 ) {
     /** True while the original session is still the active, unexpired one. */
     fun isCurrent(): Boolean = authorized()
+
+    /**
+     * Runs [block] only while this session is current, holding the session manager's lock so the
+     * session cannot end, switch or expire until [block] returns. Short, non-blocking sections only.
+     * Returns whether [block] ran. Never extends the session.
+     */
+    fun runIfCurrent(block: () -> Unit): Boolean = exclusive(block)
 
     fun requireCurrent() = check(isCurrent()) { "Session ended or changed" }
 
@@ -71,7 +79,8 @@ internal class SessionBinding private constructor(
                 userId,
                 { login.isCurrentSession(stamp) },
                 combine(login.currentUserId, login.expiresAt) { user, deadline -> user to deadline },
-                login::remainingIdleMillis
+                login::remainingIdleMillis,
+                { block -> login.runIfCurrentSession(stamp, block) }
             )
         }
 
@@ -82,7 +91,8 @@ internal class SessionBinding private constructor(
                 userId,
                 { session.isCurrent(stamp) },
                 combine(session.currentUserId, session.expiresAt) { user, deadline -> user to deadline },
-                session::remainingIdleMillis
+                session::remainingIdleMillis,
+                { block -> session.runIfCurrent(stamp, block) }
             )
         }
     }

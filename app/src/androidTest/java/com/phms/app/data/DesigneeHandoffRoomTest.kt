@@ -169,7 +169,7 @@ class DesigneeHandoffRoomTest {
     fun noCompatibleAppReleasesTheRowUnspent() = runBlocking<Unit> {
         record(vital())
         val sms = id("DESIGNEE_SMS|contact:5")
-        assertEquals(HandoffResult.NoCompatibleApp, processor().handOff(sms, alice) { LaunchResult.NO_COMPATIBLE_APP })
+        assertEquals(HandoffResult.NoCompatibleApp, processor().handOff(sms, alice, launcher = { LaunchResult.NO_COMPATIBLE_APP }))
         val row = deliveries().single { it.id == sms }
         assertEquals(listOf("PENDING", "0"), listOf(row.state, row.attempts.toString()))
     }

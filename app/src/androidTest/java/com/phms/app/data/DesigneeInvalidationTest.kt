@@ -143,18 +143,33 @@ class DesigneeInvalidationTest {
     }
 
     @Test
-    fun anEditAfterTheClaimInvalidatesTheInFlightDeliveryAndNothingOpens() = runBlocking<Unit> {
+    fun anEditCompetingWithALiveClaimWaitsAndAnAbandonedClaimIsInvalidated() = runBlocking<Unit> {
         val repo = contacts(alice)
         val c = repo.addOk()
         val d = alert(alice, 1)
         val sms = d.getValue("DESIGNEE_SMS|contact:${c.id}")
+        val email = d.getValue("DESIGNEE_EMAIL|contact:${c.id}")
         clock = t
-        // Claimed, then (before the final checks) the number changes with consent re-confirmed at T.
-        val result = processor { assertTrue(repo.edit(c.id, 0, input(phone = "202-555-0102")) is DesigneeRepository.Result.Saved) }
-            .handOff(sms, alice, launcher)
-        assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_OPTED_OUT), result)
-        assertEquals(listOf("SKIPPED", "DESIGNEE_OPTED_OUT", "1"), state(sms)) // The claimed attempt counts; never handed off.
-        assertTrue(opened.isEmpty())
+        // A live handoff holds its claim (and the gate): the edit of the number waits for it.
+        var editing: kotlinx.coroutines.Deferred<DesigneeRepository.Result>? = null
+        var finishedWhileClaimed = true
+        val result = processor {
+            editing = CoroutineScope(Dispatchers.IO).async { repo.edit(c.id, 0, input(phone = "202-555-0102")) }
+            Thread.sleep(400)
+            finishedWhileClaimed = editing!!.isCompleted
+        }.handOff(sms, alice, launcher)
+        assertEquals(HandoffResult.ComposerOpened, result)
+        assertTrue(editing!!.await() is DesigneeRepository.Result.Saved)
+        assertFalse(finishedWhileClaimed)
+        assertEquals(listOf("+12025550101"), opened.map { it.destination }) // The number consented before the edit.
+        assertEquals(listOf("COMPLETED", "HANDED_OFF", "1"), state(sms))
+        // A claim abandoned by a process that died (no live request) IS invalidated by a later edit,
+        // so the replacement address can never be used for it.
+        RoomDesigneeDeliveryAttempts(db).claim(email, t + 1)
+        repo.edit(c.id, 1, input(phone = "202-555-0102", email = "replacement@example.test"))
+        assertEquals(listOf("SKIPPED", "DESIGNEE_OPTED_OUT", "1"), state(email))
+        assertEquals(HandoffResult.NotAuthorized(SkipCode.DESIGNEE_OPTED_OUT), processor().handOff(email, alice, launcher))
+        assertEquals(1, opened.size)
     }
 
     @Test

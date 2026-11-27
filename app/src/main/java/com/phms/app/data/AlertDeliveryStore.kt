@@ -239,6 +239,31 @@ internal class AlertDeliveryStore(
             invalidated
         }
 
+    /**
+     * Designee Stage 4: finalizes designee delivery [deliveryId] as SKIPPED / EXPIRED if its alert is
+     * 24 hours old or more ([DeliveryRules.expireHandoff]); compare-and-set. True if it was expired now.
+     */
+    suspend fun expireDesignee(deliveryId: Long, nowMillis: Long): Boolean = database.withTransaction {
+        val row = dao.delivery(deliveryId) ?: return@withTransaction false
+        val record = MonitoringRowMapper.deliveryRecord(row) ?: return@withTransaction false
+        val next = DeliveryRules.expireHandoff(record, row.alert.detectedAt, nowMillis) ?: return@withTransaction false
+        save(row.delivery, next)
+    }
+
+    /**
+     * Designee Stage 4: expires [ownerId]'s stale designee handoffs (owner-scoped; used when the Alerts
+     * screen is shown). Returns how many were finalized.
+     */
+    suspend fun expireDesigneeHandoffs(ownerId: Long, nowMillis: Long): Int {
+        var expired = 0
+        for (row in dao.designeeDeliveries(ownerId)) {
+            if (row.delivery.state == MonitoringRowMapper.PENDING || row.delivery.state == MonitoringRowMapper.IN_FLIGHT) {
+                if (expireDesignee(row.delivery.id, nowMillis)) expired++
+            }
+        }
+        return expired
+    }
+
     /** The delivery and its parent alert's read state and detection time, or null if missing or malformed. */
     suspend fun current(deliveryId: Long): Current? {
         val row = dao.delivery(deliveryId) ?: return null

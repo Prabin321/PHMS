@@ -101,6 +101,13 @@ internal interface MonitoringDao {
     """)
     suspend fun outstandingDesigneeDeliveries(ownerId: Long, recipientKey: String, channel: String): List<AlertDeliveryWithEvent>
 
+    /** Designee Stage 4: [userId]'s designee deliveries with their alerts, newest alert first (Alerts screen). */
+    @Query("$DELIVERY_WITH_ALERT WHERE a.userId = :userId AND d.channel != 'LOCAL_NOTIFICATION' ORDER BY a.detectedAt DESC, a.id DESC, d.id")
+    fun observeDesigneeDeliveries(userId: Long): Flow<List<AlertDeliveryWithEvent>>
+
+    @Query("$DELIVERY_WITH_ALERT WHERE a.userId = :userId AND d.channel != 'LOCAL_NOTIFICATION' ORDER BY d.id")
+    suspend fun designeeDeliveries(userId: Long): List<AlertDeliveryWithEvent>
+
     /** Whether any owner-local delivery is still waiting or in flight (no ids or owners are returned). */
     @Query("SELECT EXISTS(SELECT 1 FROM alert_deliveries WHERE channel = 'LOCAL_NOTIFICATION' AND state IN ('PENDING', 'IN_FLIGHT'))")
     suspend fun hasWaitingLocalDeliveries(): Boolean

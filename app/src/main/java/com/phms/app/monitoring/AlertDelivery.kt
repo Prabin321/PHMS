@@ -86,6 +86,19 @@ internal object OwnerNotificationExpiry {
 }
 
 /**
+ * Designee Stage 4: a designee handoff is offered only for an alert detected less than 24 hours ago,
+ * the same conservative window and rule as [OwnerNotificationExpiry] (age from detection; exactly 24
+ * hours is expired; a future detection time counts as age 0). Older handoffs are finalized as
+ * SKIPPED / EXPIRED without an attempt; the alert itself stays in the app. A team decision may
+ * change the window; nothing else depends on its value.
+ */
+internal object DesigneeHandoffExpiry {
+    const val MAX_AGE_MILLIS = OwnerNotificationExpiry.MAX_AGE_MILLIS
+
+    fun isExpired(detectedAt: Long, nowMillis: Long): Boolean = OwnerNotificationExpiry.isExpired(detectedAt, nowMillis, MAX_AGE_MILLIS)
+}
+
+/**
  * Result of one attempt. There is deliberately no "received by designee" value: PHMS can at most
  * hand a message to an SMS service or an e-mail app and cannot observe receipt.
  */

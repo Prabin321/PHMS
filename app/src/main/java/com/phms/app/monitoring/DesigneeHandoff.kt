@@ -3,6 +3,7 @@ package com.phms.app.monitoring
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -43,6 +44,17 @@ internal enum class LaunchResult {
  */
 internal fun interface ComposerLauncher {
     fun launch(request: ComposerRequest): LaunchResult
+
+    /**
+     * Launches only if [authorize] runs the launch: [authorize] executes its block only while the
+     * requesting login is current, atomically with session changes. Implementations that check
+     * Activity state (`AndroidComposerLauncher`) do so first, then authorize and start the activity
+     * in one synchronous step on the main thread.
+     */
+    fun launchAuthorized(request: ComposerRequest, authorize: (() -> Unit) -> Boolean): LaunchResult {
+        var result = LaunchResult.NOT_STARTED
+        return if (authorize { result = launch(request) }) result else LaunchResult.NOT_STARTED
+    }
 }
 
 /** A validated designee delivery and its parent alert's detection time (the consent cut-off). */
@@ -83,6 +95,9 @@ internal interface DesigneeDeliveryAttempts {
      * attempt (an earlier expired attempt is recorded as [FailureCode.TIMEOUT]).
      */
     suspend fun release(deliveryId: Long, token: AttemptToken, nowMillis: Long): Boolean
+
+    /** True if delivery [deliveryId] was finalized as SKIPPED / EXPIRED ([DeliveryRules.expireHandoff]) at [nowMillis]. */
+    suspend fun expire(deliveryId: Long, nowMillis: Long): Boolean
 }
 
 internal enum class UnavailableReason {
@@ -94,7 +109,9 @@ internal enum class UnavailableReason {
     ALREADY_FINISHED,
     NOT_DUE,
     /** The claim expired or was taken over before the composer could open; nothing was opened. */
-    LEASE_LOST
+    LEASE_LOST,
+    /** The alert is 24 hours old or more ([DesigneeHandoffExpiry]); finalized as SKIPPED / EXPIRED, nothing opened. */
+    EXPIRED
 }
 
 /** The truthful result of one handoff request. None of them means "sent", "delivered" or "received". */
@@ -161,10 +178,26 @@ internal class DesigneeHandoffProcessor(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     /** Test seam: runs between the claim and the final checks, where the contact, clock or account can change. */
     private val beforeFinalCheck: suspend (deliveryId: Long) -> Unit = {},
-    /** Serializes this handoff's final checks, launch and result with contact changes ([DesigneeMutationGate]). */
-    private val gate: Mutex = DesigneeMutationGate.mutex
+    /** Serializes this handoff's claim, final checks, launch and result with other handoffs, expiry and contact changes ([DesigneeMutationGate]). */
+    private val gate: Mutex = DesigneeMutationGate.mutex,
+    /** How long a request waits for another live handoff before reporting IN_PROGRESS (bounded; never blocks a thread). */
+    private val gateWaitMillis: Long = DEFAULT_GATE_WAIT_MILLIS,
+    /** Where the final checks and the launch run: the main thread in the app (`Dispatchers.Main.immediate`). */
+    private val launchContext: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext
 ) {
-    suspend fun handOff(deliveryId: Long, viewerId: Long, launcher: ComposerLauncher): HandoffResult {
+    /**
+     * [authorize] is the launch's authorization point: it must run its block only while the
+     * requesting login is still current, atomically with respect to logout, account switch and idle
+     * expiry (`SessionBinding.runIfCurrent`). The default authorizes unconditionally (tests and
+     * non-interactive callers, of which there are none in production).
+     */
+    suspend fun handOff(
+        deliveryId: Long,
+        viewerId: Long,
+        launcher: ComposerLauncher,
+        authorize: (() -> Unit) -> Boolean = { block -> block(); true }
+    ): HandoffResult {
+        // Read-only pre-checks; nothing is claimed or written here.
         val before = try {
             attempts.current(deliveryId)
         } catch (_: MonitoringStorageUnavailable) {
@@ -174,8 +207,54 @@ internal class DesigneeHandoffProcessor(
         if (record == null || record.ownerId != viewerId || !record.identity.channel.reachesDesignee) {
             return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND)
         }
-        (record.state as? DeliveryState.Skipped)?.code?.takeIf { it in CONTACT_CHANGE_CODES }?.let { return HandoffResult.NotAuthorized(it) }
-        if (record.state.isFinal) return HandoffResult.Unavailable(UnavailableReason.ALREADY_FINISHED)
+        finished(record)?.let { return it }
+        // One live handoff at a time in this process, from the claim to the recorded result: a second
+        // request cannot reclaim (even after the first one's lease ran out) while the first still runs.
+        if (!acquireGate()) return HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS)
+        try {
+            return claimCheckLaunchAndRecord(deliveryId, launcher, authorize)
+        } finally {
+            gate.unlock()
+        }
+    }
+
+    /** The result for a delivery that can no longer be handed off, or null. */
+    private fun finished(record: DeliveryRecord): HandoffResult? {
+        (record.state as? DeliveryState.Skipped)?.code?.let { code ->
+            if (code in CONTACT_CHANGE_CODES) return HandoffResult.NotAuthorized(code)
+            if (code == SkipCode.EXPIRED) return HandoffResult.Unavailable(UnavailableReason.EXPIRED)
+        }
+        return if (record.state.isFinal) HandoffResult.Unavailable(UnavailableReason.ALREADY_FINISHED) else null
+    }
+
+    /** Bounded wait for [gate] (never an indefinite block of the caller); polling, so no lock can leak on cancellation. */
+    private suspend fun acquireGate(): Boolean {
+        var waited = 0L
+        while (!gate.tryLock()) {
+            if (waited >= gateWaitMillis) return false
+            delay(GATE_POLL_MILLIS)
+            waited += GATE_POLL_MILLIS
+        }
+        return true
+    }
+
+    /** Holding [gate]: re-read, expire or claim, then the final checks, launch and recorded result. */
+    private suspend fun claimCheckLaunchAndRecord(deliveryId: Long, launcher: ComposerLauncher, authorize: (() -> Unit) -> Boolean): HandoffResult {
+        val current = try {
+            attempts.current(deliveryId)
+        } catch (_: MonitoringStorageUnavailable) {
+            return HandoffResult.StorageFailure
+        } ?: return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND)
+        val record = current.record
+        finished(record)?.let { return it } // For example completed by the request we waited for.
+        if (DesigneeHandoffExpiry.isExpired(current.detectedAt, nowMillis())) {
+            try {
+                attempts.expire(deliveryId, nowMillis()) // Durable: never offered again.
+            } catch (_: MonitoringStorageUnavailable) {
+                // Still not opened; the next request or screen visit finalizes it.
+            }
+            return HandoffResult.Unavailable(UnavailableReason.EXPIRED)
+        }
         val claim = try {
             attempts.claim(deliveryId, nowMillis())
         } catch (_: MonitoringStorageUnavailable) {
@@ -184,83 +263,114 @@ internal class DesigneeHandoffProcessor(
         val token = when (claim) {
             is HandoffClaim.Claimed -> claim.token
             HandoffClaim.NotDue -> return HandoffResult.Unavailable(UnavailableReason.NOT_DUE)
+            // A live lease held by no request in this process: an earlier process that died. Retry after it expires.
             HandoffClaim.InProgress, HandoffClaim.LostRace -> return HandoffResult.Unavailable(UnavailableReason.IN_PROGRESS)
             HandoffClaim.Finished -> return HandoffResult.Unavailable(UnavailableReason.ALREADY_FINISHED)
             HandoffClaim.Missing -> return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND)
         }
         check(token.delivery == record.identity) { "Claimed another delivery" }
-
         try {
-            beforeFinalCheck(deliveryId) // May suspend arbitrarily; outside the gate.
-            gate.lock() // Contact changes wait from here until this attempt's result is recorded.
+            beforeFinalCheck(deliveryId) // Test seam: may suspend; still holding the gate.
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { releaseQuietly(deliveryId, token) }
             throw cancelled
         }
-        try {
-            return checkLaunchAndRecord(deliveryId, record, token, launcher)
-        } finally {
-            gate.unlock()
-        }
+        return checkLaunchAndRecord(deliveryId, record, token, launcher, authorize)
     }
 
-    /** Runs while holding [gate]: no contact change can commit between these reads, the launch and its recorded result. */
-    private suspend fun checkLaunchAndRecord(deliveryId: Long, record: DeliveryRecord, token: AttemptToken, launcher: ComposerLauncher): HandoffResult {
-        val request: ComposerRequest
+    /** The synchronous final section's decision; side effects are applied afterwards. */
+    private sealed interface Final {
+        data object Gone : Final
+        data class Invalidated(val code: SkipCode) : Final
+        data class Expired(val at: Long) : Final
+        data class LeaseLost(val at: Long) : Final
+        data class Ineligible(val code: SkipCode, val at: Long) : Final
+        data class Launched(val result: LaunchResult) : Final
+    }
+
+    /**
+     * Runs while holding [gate]: no other handoff, expiry or contact change of this process can
+     * commit between these reads, the launch and its recorded result. The reads suspend; then the
+     * final checks and the launch run as ONE synchronous block on [launchContext] (the main thread in
+     * the app, where an Activity may be started), with no suspension point in between.
+     */
+    private suspend fun checkLaunchAndRecord(
+        deliveryId: Long,
+        record: DeliveryRecord,
+        token: AttemptToken,
+        launcher: ComposerLauncher,
+        authorize: (() -> Unit) -> Boolean
+    ): HandoffResult {
+        val final: Final
         try {
             val owner = record.ownerId // Persisted owner, never the session.
             val contactId = (record.identity.recipient as Recipient.Designee).contactId
+            val channel = record.identity.channel
             val contact = directory.contact(owner, contactId)
             val current = attempts.current(deliveryId) // The last suspending read before the launch.
-            // ---- Final checks: synchronous from here to the launch. ----
-            coroutineContext.ensureActive()
-            if (current == null) return HandoffResult.Unavailable(UnavailableReason.NOT_FOUND) // Account deleted or row malformed.
-            (current.record.state as? DeliveryState.Skipped)?.let { skipped ->
-                // Invalidated by a contact change (or deletion) since the claim: never opened.
-                if (skipped.code in CONTACT_CHANGE_CODES) {
-                    return HandoffResult.NotAuthorized(skipped.code)
+            val caller = coroutineContext[kotlinx.coroutines.Job]
+            // NonCancellable: once the block has launched, leaving it must not turn into a cancellation
+            // (that would release a claim whose composer is already open). The caller's own
+            // cancellation is checked explicitly, before the launch only.
+            final = withContext(launchContext + NonCancellable) {
+                // ---- Final checks and launch: synchronous, no suspension point. ----
+                caller?.ensureActive()
+                if (current == null) return@withContext Final.Gone // Account deleted or row malformed.
+                (current.record.state as? DeliveryState.Skipped)?.let { skipped ->
+                    // Invalidated by a contact change (or deletion) since the claim: never opened.
+                    if (skipped.code in CONTACT_CHANGE_CODES) return@withContext Final.Invalidated(skipped.code)
                 }
-            }
-            val now = nowMillis()
-            if (!DeliveryRules.mayStartSend(current.record, token, now)) {
-                attempts.release(deliveryId, token, now) // Returned only if still ours; never opened.
-                return HandoffResult.Unavailable(UnavailableReason.LEASE_LOST)
-            }
-            val channel = record.identity.channel
-            when (val decision = DesigneeEligibility.decide(contact, owner, contactId, channel, current.detectedAt)) {
-                is DesigneeChannelDecision.Ineligible -> return finalizeSkipped(deliveryId, token, decision.code, now)
-                is DesigneeChannelDecision.Eligible -> {
-                    val message = DesigneeMessageText.forChannel(channel)
-                    request = ComposerRequest(channel, decision.destination, message.subject, message.body)
+                val now = nowMillis()
+                if (DesigneeHandoffExpiry.isExpired(current.detectedAt, now)) return@withContext Final.Expired(now)
+                if (!DeliveryRules.mayStartSend(current.record, token, now)) return@withContext Final.LeaseLost(now)
+                when (val decision = DesigneeEligibility.decide(contact, owner, contactId, channel, current.detectedAt)) {
+                    is DesigneeChannelDecision.Ineligible -> Final.Ineligible(decision.code, now)
+                    is DesigneeChannelDecision.Eligible -> {
+                        val message = DesigneeMessageText.forChannel(channel)
+                        val request = ComposerRequest(channel, decision.destination, message.subject, message.body)
+                        Final.Launched(
+                            try {
+                                launcher.launchAuthorized(request, authorize) // The authorization point: session checked atomically with the launch.
+                            } catch (_: RuntimeException) {
+                                LaunchResult.NOT_STARTED // A synchronous failure to start an activity opened nothing.
+                            }
+                        )
+                    }
                 }
             }
         } catch (_: MonitoringStorageUnavailable) {
             releaseQuietly(deliveryId, token) // Not attempted: spend nothing if the store recovers.
             return HandoffResult.StorageFailure
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { releaseQuietly(deliveryId, token) }
+            withContext(NonCancellable) { releaseQuietly(deliveryId, token) } // Cancelled before any launch.
             throw cancelled
         }
-
-        // ---- The launch: synchronous, no suspension point. ----
-        val launched = try {
-            launcher.launch(request)
-        } catch (_: RuntimeException) {
-            LaunchResult.NOT_STARTED // A synchronous failure to start an activity opened nothing.
-        }
         return withContext(NonCancellable) { // Record what actually happened, even if the caller was cancelled.
-            when (launched) {
-                LaunchResult.OPENED -> try {
-                    if (attempts.complete(deliveryId, token, DeliveryOutcome.HandedOff, nowMillis())) {
-                        HandoffResult.ComposerOpened
-                    } else {
-                        HandoffResult.ComposerOpenedNotRecorded
+            try {
+                when (final) {
+                    Final.Gone -> HandoffResult.Unavailable(UnavailableReason.NOT_FOUND)
+                    is Final.Invalidated -> HandoffResult.NotAuthorized(final.code)
+                    is Final.Expired -> {
+                        // Became 24 hours old while claimed: give the claim back unspent, then finalize it.
+                        if (attempts.release(deliveryId, token, final.at)) attempts.expire(deliveryId, final.at)
+                        HandoffResult.Unavailable(UnavailableReason.EXPIRED)
                     }
-                } catch (_: MonitoringStorageUnavailable) {
-                    HandoffResult.ComposerOpenedNotRecorded
+                    is Final.LeaseLost -> {
+                        attempts.release(deliveryId, token, final.at) // Returned only if still ours; never opened.
+                        HandoffResult.Unavailable(UnavailableReason.LEASE_LOST)
+                    }
+                    is Final.Ineligible -> finalizeSkipped(deliveryId, token, final.code, final.at)
+                    is Final.Launched -> when (final.result) {
+                        LaunchResult.OPENED ->
+                            if (attempts.complete(deliveryId, token, DeliveryOutcome.HandedOff, nowMillis())) HandoffResult.ComposerOpened
+                            else HandoffResult.ComposerOpenedNotRecorded
+                        LaunchResult.NO_COMPATIBLE_APP -> releaseQuietly(deliveryId, token).let { HandoffResult.NoCompatibleApp }
+                        LaunchResult.NOT_STARTED -> releaseQuietly(deliveryId, token).let { HandoffResult.NotStarted }
+                    }
                 }
-                LaunchResult.NO_COMPATIBLE_APP -> releaseQuietly(deliveryId, token).let { HandoffResult.NoCompatibleApp }
-                LaunchResult.NOT_STARTED -> releaseQuietly(deliveryId, token).let { HandoffResult.NotStarted }
+            } catch (_: MonitoringStorageUnavailable) {
+                if (final is Final.Launched && final.result == LaunchResult.OPENED) HandoffResult.ComposerOpenedNotRecorded
+                else HandoffResult.StorageFailure
             }
         }
     }
@@ -284,6 +394,8 @@ internal class DesigneeHandoffProcessor(
     companion object {
         /** Long enough for one tap-to-launch, short enough that an interrupted claim frees quickly. */
         const val HANDOFF_LEASE_MILLIS = 60_000L
+        const val DEFAULT_GATE_WAIT_MILLIS = 5_000L
+        private const val GATE_POLL_MILLIS = 25L
 
         /** Skips that mean "the contact changed, was revoked or was deleted": reported as [HandoffResult.NotAuthorized]. */
         private val CONTACT_CHANGE_CODES = setOf(SkipCode.DESIGNEE_OPTED_OUT, SkipCode.DESIGNEE_NOT_AUTHORIZED)
@@ -291,9 +403,10 @@ internal class DesigneeHandoffProcessor(
 }
 
 /**
- * Designee Stage 3: the in-process synchronization boundary between a contact change and a handoff.
- * [DesigneeHandoffProcessor] holds [mutex] from its final reads through the composer launch and the
- * recorded result; `DesigneeRepository` holds it around every contact mutation's transaction (which
+ * Designee Stage 3/4: the in-process synchronization boundary between handoffs, handoff expiry and
+ * contact changes. [DesigneeHandoffProcessor] holds [mutex] from its claim through the final reads,
+ * the composer launch and the recorded result (so no second request can reclaim a live handoff);
+ * handoff expiry holds it for its writes; `DesigneeRepository` holds it around every contact mutation's transaction (which
  * also invalidates that contact's outstanding deliveries). So a contact edit commits either before
  * the final reads (the handoff then sees the invalidated row and opens nothing) or after the result
  * is recorded (the handoff used the earlier, still-consented destination, and the edit does not

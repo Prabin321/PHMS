@@ -41,6 +41,7 @@ import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
 import com.phms.app.data.CommunicationRepository
+import com.phms.app.data.DesigneeHandoffRepository
 import com.phms.app.data.DesigneeRepository
 import com.phms.app.data.MedicationRepository
 import com.phms.app.data.MonitoringRepository
@@ -301,11 +302,17 @@ class MainActivity : ComponentActivity() {
                                                     MonitoringRepository(PhmsDatabase.get(applicationContext), binding)
                                                 }
                                             }
+                                            val handoffs = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { binding ->
+                                                    DesigneeHandoffRepository(PhmsDatabase.get(applicationContext), binding)
+                                                }
+                                            }
                                             if (alerts != null) {
                                                 AlertsScreen(
                                                     alerts,
                                                     onExit = { dashboardPage = DashboardPage.Overview },
-                                                    onReadStateCommitted = { MonitoringWork.wakeQuietly(applicationContext) }
+                                                    onReadStateCommitted = { MonitoringWork.wakeQuietly(applicationContext) },
+                                                    handoffs = handoffs
                                                 )
                                             }
                                         }

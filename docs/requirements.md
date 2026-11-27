@@ -38,10 +38,10 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 | SRCH-002 | No Results | [ ] | [ ] | |
 | SRCH-003 | Last and Next Doctor Appointment | [ ] | [ ] | |
 | SRCH-004 | Medication History | [ ] | [ ] | |
-| MON-001 | Check Medication Time | [ ] | [ ] | |
-| MON-002 | Life-Threatening Conflict Alert | [ ] | [ ] | |
-| MON-003 | Medicine Not Consumed | [ ] | [ ] | |
-| MON-004 | Check Vital Limits | [ ] | [ ] | |
+| MON-001 | Check Medication Time | [ ] | [ ] | Sabik Ghimire |
+| MON-002 | Life-Threatening Conflict Alert | [ ] | [ ] | Sabik Ghimire |
+| MON-003 | Medicine Not Consumed | [ ] | [ ] | Sabik Ghimire |
+| MON-004 | Check Vital Limits | [ ] | [ ] | Sabik Ghimire |
 | COMM-001 | Send Message to Doctor | [ ] | [ ] | |
 | COMM-002 | Receive Reply from Doctor | [ ] | [ ] | |
 | COMM-003 | Send Text Message | [ ] | [ ] | |
@@ -58,7 +58,9 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 **Vital Signs status (2026-11-26, `feature/vital-signs-ui`, not yet merged; revised after independent review).**
 - **VIT-001 to VIT-003:** Built is ticked because they are implemented, including unit entry and correction limited to the one documented unit per type (see `engineering.md`, "Unit policy"), and their automated JVM, Room and Compose tests pass on the emulator.
 - **VIT-004:** not ticked. Limit checking, default and customizable limits, and the out-of-limit user notice are implemented and tested, but its post-condition "triggers a Monitoring alert (MON-004)" only reaches a handoff interface until Monitoring exists.
-- **Tested** stays unticked for all four until the team's formal Test Plan is executed. See `engineering.md`, "Vital Signs module, VIT-001 to VIT-004".
+- **Tested** stays unticked for all four until the team's formal Test Plan is executed.
+
+**Monitoring status (`feature/monitoring`, Phase 1).** MON-001 to MON-004 are **not built**, and no alert delivery is operational. Only pure Kotlin domain groundwork exists, tested on the JVM: id-based event identity, deduplication and retry rules, generic notification text, a persistence contract that no code implements yet, and an interaction-matching abstraction with no data. Persistence, background work, notifications, and Medication (stable medication ids from Mark) and Communication integration are planned. See `engineering.md`, "Monitoring Phase 1". See `engineering.md`, "Vital Signs module, VIT-001 to VIT-004".
 
 ---
 

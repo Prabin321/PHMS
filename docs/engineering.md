@@ -742,3 +742,82 @@ Requirements for the MON-004 implementation (Sabik):
 - Prabin / Data Maintenance: include `vital_signs` and `vital_limits` in `MaintenanceBackupStore` (snapshot version bump), DM-006 export and the Search `TeamSearchSource`.
 - Monitoring: MON-004 as above.
 - Communication: COMM-005 `AlertSender`.
+
+## Monitoring Phase 1, MON-001 to MON-004 (`feature/monitoring`, from `d288d98`)
+
+**Status.** Phase 1 is **pure Kotlin domain groundwork** only, in `com.phms.app.monitoring`. **No MON requirement is implemented, and no delivery is operational.** There is no Room table, migration, WorkManager, notification, manifest permission, `AlertSender` or Medication or Communication integration. The production Vital Signs handoff is still `VitalAlertHandoff.NotIntegrated` (no second no-op was added), and the Vital Signs UI and service are unchanged. Revised after an independent review the same day.
+
+**Persistable event rule.** A `MonitoringEvent` contains only:
+- the owner id;
+- opaque record ids;
+- two timestamps;
+- structured source provenance;
+- structured classifications.
+
+It never contains measured values, units, limits, medicine names, interaction descriptions or any other free text. Event keys are built from ids only.
+
+**Implemented (pure, JVM-tested):**
+- `MonitoringEvents.kt`:
+  - `AlertType`.
+  - `AlertBasis`: configured limit exceeded; dose recorded missed; `SourceClassification` (source ref + bounded entry id + the source's own life-threatening flag).
+  - `AlertUrgency`: engineering delivery priority, **not** clinical severity. URGENT only when the source classifies the pair as life-threatening.
+  - `InteractionSourceRef`: bounded tokens `[A-Za-z0-9._-]{1,64}`.
+  - Events:
+    - `VitalOutOfLimit`: owner, reading, revision, vital type code. Built from the existing `VitalOutOfLimitEvent` with an explicit detection time, dropping values, unit and limits.
+    - `MissedDose`: owner, dose.
+    - `MedicationConflict`: owner, trigger, `MedicationPair`, classification.
+  - **Timestamps:** `occurredAt` is the measurement, dose or scheduling time, and any signed epoch-millisecond value is valid, including 0 and negative (Vital Signs allows readings back to 1900). `detectedAt` is the event creation time and must be positive.
+- **Event identity** (owner + versioned key):
+  - `v1:vital:{readingId}:r{revision}` and `v1:missed-dose:{doseEventId}`.
+  - `v1:conflict:{dose:{doseEventId} | schedule:{medicationId}}:pair:{lowId}-{highId}`.
+  - Conflict identity uses two positive `MedicationId`s, canonically ordered, so A/B equals B/A and distinct pairs cannot collide. (The earlier name-joined key let ("a", "b+c") and ("a+b", "c") collide.) The trigger part is separate from the pair part.
+- **Medication ids:** must be the persisted ids of Medication records, **supplied by the Medication module (Mark)**, stable across checks and never derived from names or regenerated. Mark's final entity and DAO are not assumed.
+- `DrugInteractions.kt` (name matching kept outside the persistable model):
+  - **Name normalization** (trim, collapse whitespace, `Locale.ROOT` lowercase) is a Phase 1 proposal and remains **open**: it must match how the approved source and Medication store names.
+  - `DrugName` and `DrugNamePair` (for lookup only, redacted `toString`), and `MedicationName` (id + name, redacted `toString`).
+  - The `InteractionSource` interface and `InteractionReport`: a structured entry id and flag, plus display-only `wording` that never enters an event.
+  - `InteractionMatcher`, which returns `ConflictFinding`s identified by medication ids.
+  - **No interaction data is included**, and error messages never echo names.
+- `AlertDelivery.kt`:
+  - Delivery identity (event + channel + recipient), separate from event identity.
+  - Channels: `LOCAL_NOTIFICATION` (owner only; never designee delivery), `DESIGNEE_SMS`, `DESIGNEE_EMAIL`.
+  - Outcomes with structured codes only (`FailureCode`, `SkipCode`, no free text):
+    - `PostedLocally`, valid only for local notifications, so it can never be used as SMS or e-mail proof;
+    - `HandedOff`, valid only for designee channels; receipt is not confirmed;
+    - `RetryableFailure` and `Skipped`.
+  - `RetryPolicy`:
+    - Validates the attempt count (1..`maxAttempts`), the time and outcome/channel compatibility before anything else.
+    - Returns distinct `RetryAt`, `Completed`, `Skipped` and `Exhausted` states.
+    - Uses capped exponential backoff (defaults 1 min doubling to 6 h, 8 attempts), constant delay when the multiplier is 1, and is overflow-safe.
+    - Retry times are earliest times, not guarantees.
+- `MonitoringContracts.kt`:
+  - One generic notification text for every account and alert ("PHMS" / "You have a new PHMS alert. Sign in to view it.").
+  - `AuthorizedDesignees`, created only by the future owner-scoped designee query. Phase 1 code uses `none(owner)`.
+  - `EventDeliveryPlan`: an event plus its initial deliveries, validated together (every delivery belongs to the event, the owner's local notification is always included, and designees must belong to the event's owner).
+  - **`MonitoringEventWriter`**: the Phase 2 contract only. It must be a private receiver bound to an authorized, owner-scoped transaction and its thread, unusable after the transaction or inside another one. The event and its deliveries commit or roll back with their cause. **Database uniqueness** (not read-then-insert) deduplicates. No health details or free text are stored. **No code provides these guarantees yet.** Required Phase 2 instrumentation tests: rollback, concurrent inserts, mismatched owner or deliveries, unauthorized designees, escaped writer.
+- Tests: `MonitoringEventsTest` (9), `AlertDeliveryTest` (8), `MonitoringPrivacyAndInteractionTest` (6). Drug tests use placeholder names and a test-only source; privacy tests inspect event fields, keys, `toString` output and error messages.
+
+**Phase 1 decisions.**
+- Ownership comes from persisted `userId`, never from `SessionManager`/`SessionBinding`.
+- Processing is designed to be idempotent; exactly-once external delivery is not claimed.
+
+**Planned, not implemented (needs confirmation).**
+- **Phase 2:**
+  - Room v10 `alerts` + `alert_deliveries` (version and ownership to be agreed with Prabin and Mark).
+  - MON-004 recording inside `VitalSignsRepository.inTransaction`.
+  - An Alerts screen through `SessionDisplay`.
+  - WorkManager drain to local notifications (dependency, `POST_NOTIFICATIONS` and manifest changes).
+- **Phase 3, MON-001/002/003 (needs Mark):**
+  - persisted medication ids, `dose_events`, and an approved interaction source;
+  - the single idempotent missed-dose operation;
+  - alarm and boot ownership.
+- **Phase 4, designee delivery (needs Communication):** `emergency_contacts` with notify flags, the owner-scoped designee query, `AlertSender`, and the COMM-005 e-mail/SMS approach.
+
+**Decisions needing team approval.**
+- **Interaction source:** which one, if any, may classify a conflict as life-threatening; its entry ids; and its "demonstration data" disclosure.
+- **Name normalization:** the final rule.
+- **MON-002 frequency:** every dose, or once per conflict per day.
+- **MON-003 reminder ownership:** reuse MED-003.
+- **COMM-005:** e-mail and SMS delivery on the emulator.
+- **Defaults:** the generic notification text and the retry defaults.
+- **Backup and export:** whether alerts are included.

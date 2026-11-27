@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionDisplay
 import com.phms.app.session.SessionSnapshot
+import com.phms.app.monitoring.DeliveryRules
+import com.phms.app.monitoring.EventDeliveryPlan
+import com.phms.app.monitoring.MonitoringEventWriter
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -41,6 +44,7 @@ internal class VitalSignsRepository(
     fun isSessionCurrent(): Boolean = session.isCurrent()
     private val readings = database.vitalSignDao()
     private val limits = database.vitalLimitDao()
+    private val monitoringDao = database.monitoringDao()
 
     init {
         require(userId > 0) { "Invalid account" }
@@ -104,6 +108,13 @@ internal class VitalSignsRepository(
         suspend fun update(
             id: Long, value1: Double, value2: Double?, unit: String, recordedAt: Long, updatedAt: Long, outOfLimit: Boolean
         ): Boolean
+
+        /**
+         * MON-004 writer bound to this same transaction (proposed Room v10): records an event and
+         * its initial deliveries so they commit or roll back with the reading. Same guards as every
+         * other operation here.
+         */
+        val monitoring: MonitoringEventWriter
     }
 
     /**
@@ -145,6 +156,30 @@ internal class VitalSignsRepository(
         ): Boolean {
             guard()
             return readings.updateReading(id, userId, value1, value2, unit, recordedAt, updatedAt, outOfLimit) == 1
+        }
+
+        override val monitoring: MonitoringEventWriter = object : MonitoringEventWriter {
+            override val ownerId: Long get() = userId
+
+            /**
+             * Insert-or-ignore on the (owner, event key) unique index is the deduplication
+             * authority; deliveries are inserted only with a newly inserted alert. Any failure
+             * propagates and rolls back the whole transaction, reading included.
+             */
+            override suspend fun record(plan: EventDeliveryPlan): MonitoringEventWriter.RecordResult {
+                guard()
+                require(plan.event.userId == userId) { "Event belongs to another account" }
+                val alertId = monitoringDao.insertAlert(MonitoringRowMapper.alertEntity(plan.event))
+                if (alertId == -1L) {
+                    guard()
+                    return MonitoringEventWriter.RecordResult.ALREADY_RECORDED
+                }
+                monitoringDao.insertDeliveries(
+                    DeliveryRules.initialRecords(plan).map { MonitoringRowMapper.deliveryEntity(alertId, it.identity, it.state) }
+                )
+                guard()
+                return MonitoringEventWriter.RecordResult.RECORDED
+            }
         }
     }
 

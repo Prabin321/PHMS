@@ -45,15 +45,15 @@ class UpgradeFixtureVerifyTest {
         val upgraded = PhmsDatabase.get(context)
         upgraded.openHelper.writableDatabase
         val after = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            val tables = listOf("vital_signs", "vital_limits")
+            val tables = listOf("vital_signs", "vital_limits", "alerts", "alert_deliveries")
             for (table in tables) {
                 db.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { assertTrue(it.moveToFirst()); assertEquals(table, 0, it.getInt(0)) }
             }
             db.rawQuery("PRAGMA foreign_key_check", null).use { assertEquals(0, it.count) }
             UpgradeFixture.snapshot(db)
         }
-        assertEquals(9, after.getInt("userVersion"))
-        assertEquals(ExportedSchema.json(9).getString("identityHash"), after.getString("identityHash"))
+        assertEquals(10, after.getInt("userVersion")) // Proposed v10 (provisional).
+        assertEquals(ExportedSchema.json(10).getString("identityHash"), after.getString("identityHash"))
         // Every row (IDs, credential BLOBs, contacts, counters, lock times, relationships) is unchanged.
         assertEquals(before.getJSONObject("rows").toString(), after.getJSONObject("rows").toString())
         // Every pre-existing table and index definition is unchanged; only vital tables/indexes were added.
@@ -65,7 +65,11 @@ class UpgradeFixtureVerifyTest {
         val added = newSchema.keys().asSequence().filterNot { oldSchema.has(it) }.toSet()
         assertEquals(
             setOf("vital_signs", "vital_limits", "index_vital_signs_userId", "index_vital_signs_userId_recordedAt",
-                "index_vital_limits_userId", "index_vital_limits_userId_type"),
+                "index_vital_limits_userId", "index_vital_limits_userId_type",
+                // Proposed v10 Monitoring tables.
+                "alerts", "index_alerts_userId_eventKey", "index_alerts_userId_detectedAt",
+                "alert_deliveries", "index_alert_deliveries_alertId_channel_recipientKey",
+                "index_alert_deliveries_state_nextAttemptAt", "index_alert_deliveries_state_leaseUntil"),
             added
         )
 

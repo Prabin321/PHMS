@@ -1,0 +1,69 @@
+{
+  "userVersion": 10,
+  "identityHash": "86cc165fcb9128ede5e2279f137cb260",
+  "rowCounts": {
+    "users": 2,
+    "login_logs": 2,
+    "doctors": 2,
+    "medicine_types": 10,
+    "food": 2,
+    "daily_plan": 1,
+    "weight": 1,
+    "notes": 2,
+    "note_details": 1,
+    "vital_signs": 6,
+    "vital_limits": 3
+  },
+  "rowsSha256": "27a18380f1079a6882ce73cac03bddfddde3da13b842df1d39488d7630e5608e",
+  "baseSchemaSha256": "ee2d22976c467f5c1eaed52c3c61a92eb1d420a94846e961c7f8419cf2e69211",
+  "users": [
+    {
+      "id": "1",
+      "loginId": "AliceVit09",
+      "phoneText": "+12025550111",
+      "phoneExtension": "9",
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "0",
+      "failedResetCount": "1",
+      "resetLocked": false
+    },
+    {
+      "id": "2",
+      "loginId": "BobVitals9",
+      "phoneText": "+14155550142",
+      "phoneExtension": null,
+      "passwordHashBytes": 32,
+      "securityAnswerHashBytes": 32,
+      "failedLoginCount": "1",
+      "failedResetCount": "0",
+      "resetLocked": false
+    }
+  ],
+  "v9RowsSha256": "27a18380f1079a6882ce73cac03bddfddde3da13b842df1d39488d7630e5608e",
+  "rowsUnchangedFromV9": true,
+  "v9DefinitionsUnchanged": true,
+  "addedSchemaObjects": [
+    "alert_deliveries",
+    "alerts",
+    "index_alert_deliveries_alertId_channel_recipientKey",
+    "index_alert_deliveries_state_leaseUntil",
+    "index_alert_deliveries_state_nextAttemptAt",
+    "index_alerts_userId_detectedAt",
+    "index_alerts_userId_eventKey"
+  ],
+  "monitoringTablesEmptyAfterMigration": true,
+  "foreignKeyCheckClean": true,
+  "loginWithOriginalPasswords": "Alice SignedIn, Bob SignedIn",
+  "vitalsAndCustomLimitsServed": "Alice 4 readings, HEART_RATE and BLOOD_PRESSURE custom; Bob 2 readings, GLUCOSE custom",
+  "v10OutOfLimitRecordsAlertAndDelivery": true,
+  "accountDeletionCascade": {
+    "bobRowsAfterDelete": 0,
+    "aliceVitalSigns": 5,
+    "aliceVitalLimits": 2,
+    "aliceAlerts": 1,
+    "deliveriesRemaining": 1,
+    "orphanDeliveries": 0
+  },
+  "result": "all assertions passed"
+}

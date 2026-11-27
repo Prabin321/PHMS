@@ -40,7 +40,9 @@ import com.phms.app.features.DietScreen
 import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
+import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.VitalSignsRepository
+import com.phms.app.monitoring.AlertsScreen
 import com.phms.app.session.SessionBinding
 import com.phms.app.vitals.VitalAlertHandoff
 import com.phms.app.vitals.VitalSignsScreen
@@ -51,7 +53,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, VitalSigns, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -229,12 +231,23 @@ class MainActivity : ComponentActivity() {
                                                 SessionBinding.of(login, userId)?.let { binding ->
                                                     VitalSignsService(
                                                         VitalSignsRepository(PhmsDatabase.get(applicationContext), binding),
-                                                        VitalAlertHandoff.NotIntegrated
+                                                        VitalAlertHandoff.NoDeliveryWorker
                                                     )
                                                 }
                                             }
                                             if (vitals != null) {
                                                 VitalSignsScreen(vitals, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
+                                        DashboardPage.Alerts -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val alerts = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { binding ->
+                                                    MonitoringRepository(PhmsDatabase.get(applicationContext), binding)
+                                                }
+                                            }
+                                            if (alerts != null) {
+                                                AlertsScreen(alerts, onExit = { dashboardPage = DashboardPage.Overview })
                                             }
                                         }
                                         DashboardPage.Diet -> {
@@ -303,6 +316,7 @@ class MainActivity : ComponentActivity() {
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },
+                                            onAlerts = { dashboardPage = DashboardPage.Alerts },
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onDiet = { dashboardPage = DashboardPage.Diet },
                                             onNotes = { dashboardPage = DashboardPage.Notes },

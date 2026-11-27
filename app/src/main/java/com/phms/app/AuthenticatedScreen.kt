@@ -61,6 +61,7 @@ internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
     onVitalSigns: () -> Unit,
+    onAlerts: () -> Unit,
     onDoctors: () -> Unit,
     onDiet: () -> Unit,
     onNotes: () -> Unit,
@@ -176,7 +177,10 @@ internal fun AuthenticatedScreen(
                         onClick = { go(onDoctors) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     DrawerSection("Care and alerts")
-                    PendingItem("Monitoring")
+                    NavigationDrawerItem(
+                        label = { Text("Alerts") }, selected = false,
+                        onClick = { go(onAlerts) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     PendingItem("Communication")
                     PendingItem("Emergency Contacts")
                     DrawerSection("Data Maintenance")
@@ -283,7 +287,10 @@ internal fun AuthenticatedScreen(
                             title = "Vital Signs", detail = "Readings and limits", symbol = "♥",
                             modifier = Modifier.weight(1f), onClick = { onInteraction(); onVitalSigns() }
                         )
-                        Spacer(Modifier.weight(1f))
+                        DashboardActionCard(
+                            title = "Alerts", detail = "Out-of-limit readings", symbol = "!",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onAlerts() }
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DashboardActionCard(

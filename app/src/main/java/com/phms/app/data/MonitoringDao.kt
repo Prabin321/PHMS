@@ -49,7 +49,7 @@ internal interface MonitoringDao {
     suspend fun delivery(id: Long): AlertDeliveryWithEvent?
 
     /**
-     * One page of queue candidates at [now]: PENDING rows that are due and IN_FLIGHT rows whose
+     * One page of queue candidates of one [channel] at [now]: PENDING rows that are due and IN_FLIGHT rows whose
      * lease has expired (or is missing, which is malformed), whatever their attempt budget, so the
      * caller can claim, finalize as exhausted, or quarantine each one. Ordered by due time
      * ([READY_AT]) then id, strictly after the keyset cursor ([afterReadyAt], [afterId]), so every
@@ -57,13 +57,42 @@ internal interface MonitoringDao {
      */
     @Query("""
         $DELIVERY_WITH_ALERT
-        WHERE ((d.state = 'PENDING' AND d.nextAttemptAt <= :now)
+        WHERE d.channel = :channel
+          AND ((d.state = 'PENDING' AND d.nextAttemptAt <= :now)
                OR (d.state = 'IN_FLIGHT' AND (d.leaseUntil IS NULL OR d.leaseUntil <= :now)))
           AND ($READY_AT > :afterReadyAt OR ($READY_AT = :afterReadyAt AND d.id > :afterId))
         ORDER BY $READY_AT, d.id
         LIMIT :limit
     """)
-    suspend fun claimCandidates(now: Long, afterReadyAt: Long, afterId: Long, limit: Int): List<AlertDeliveryWithEvent>
+    suspend fun claimCandidates(now: Long, channel: String, afterReadyAt: Long, afterId: Long, limit: Int): List<AlertDeliveryWithEvent>
+
+    /**
+     * Of [ids], the owner-notification deliveries that still exist and whose alert is still
+     * unread: their device notification may stay. Any other PHMS notification is stale (its
+     * account was deleted, or the owner already viewed the alert) and is cancelled.
+     */
+    @Query("""
+        SELECT d.id FROM alert_deliveries d JOIN alerts a ON a.id = d.alertId
+        WHERE d.id IN (:ids) AND d.channel = 'LOCAL_NOTIFICATION' AND a.seenAt IS NULL AND a.dismissedAt IS NULL
+    """)
+    suspend fun unviewedLocalDeliveryIds(ids: List<Long>): List<Long>
+
+    /**
+     * Owner-local deliveries whose alert was detected at or before [cutoff] and that are not being
+     * attempted (PENDING, or IN_FLIGHT with an expired lease), after [afterId], by id. Other
+     * channels are never selected.
+     */
+    @Query("""
+        $DELIVERY_WITH_ALERT
+        WHERE d.channel = 'LOCAL_NOTIFICATION' AND a.detectedAt <= :cutoff AND d.id > :afterId
+          AND (d.state = 'PENDING' OR (d.state = 'IN_FLIGHT' AND d.leaseUntil <= :now))
+        ORDER BY d.id LIMIT :limit
+    """)
+    suspend fun expiryCandidates(now: Long, cutoff: Long, afterId: Long, limit: Int): List<AlertDeliveryWithEvent>
+
+    /** Whether any owner-local delivery is still waiting or in flight (no ids or owners are returned). */
+    @Query("SELECT EXISTS(SELECT 1 FROM alert_deliveries WHERE channel = 'LOCAL_NOTIFICATION' AND state IN ('PENDING', 'IN_FLIGHT'))")
+    suspend fun hasWaitingLocalDeliveries(): Boolean
 
     /** Compare-and-set on [expectedVersion]; returns 0 if another writer changed the row first. */
     @Query("""

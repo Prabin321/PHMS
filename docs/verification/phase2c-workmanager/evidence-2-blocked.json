@@ -1,0 +1,6 @@
+{
+  "delivery": "IN_FLIGHT generation=1 leaseExpired=true",
+  "availability": "PERMISSION_DENIED",
+  "notificationShown": false,
+  "periodicWork": "ENQUEUED every 15 min"
+}

@@ -44,7 +44,10 @@ import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.VitalSignsRepository
 import com.phms.app.monitoring.AlertsScreen
 import com.phms.app.session.SessionBinding
-import com.phms.app.vitals.VitalAlertHandoff
+import com.phms.app.monitoring.MonitoringWork
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.phms.app.vitals.VitalSignsScreen
 import com.phms.app.vitals.VitalSignsService
 import com.phms.app.ui.theme.PHMSTheme
@@ -66,6 +69,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         login.checkExpiry()
         foreground = true
+        // Notification recovery: e.g. back from Android settings with notifications now allowed.
+        lifecycleScope.launch(Dispatchers.IO) { MonitoringWork.resumeIfAllowed(applicationContext) }
     }
 
     override fun onPause() {
@@ -89,9 +94,16 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
+    /**
+     * Monitoring Phase 2C: periodic delivery work, the PHMS alerts channel and one wake-up, each
+     * independent (see [MonitoringWork.start]). Best effort: never blocks the app.
+     */
+    private fun startMonitoringDelivery() = MonitoringWork.start(applicationContext)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        startMonitoringDelivery()
         setContent {
             var page by rememberSaveable { mutableStateOf(AuthPage.Welcome) }
             var loginIdentifier by rememberSaveable { mutableStateOf("") }
@@ -102,6 +114,10 @@ class MainActivity : ComponentActivity() {
             val showRegistrationSuccess = registrationJustSaved || registrationSucceeded
             val displayedPage = if (registrationJustSaved) AuthPage.Login else page
             val activeUserId by login.currentUserId.collectAsState()
+            // After an account deletion, a worker run cancels that account's leftover alert notifications.
+            LaunchedEffect(login.deleteAccountResult) {
+                if (login.deleteAccountResult == DeleteAccountResult.Deleted) MonitoringWork.wakeQuietly(applicationContext)
+            }
 
             var dashboardPage by remember(activeUserId) { mutableStateOf(DashboardPage.Overview) }
             val deadline by login.expiresAt.collectAsState()
@@ -231,7 +247,7 @@ class MainActivity : ComponentActivity() {
                                                 SessionBinding.of(login, userId)?.let { binding ->
                                                     VitalSignsService(
                                                         VitalSignsRepository(PhmsDatabase.get(applicationContext), binding),
-                                                        VitalAlertHandoff.NoDeliveryWorker
+                                                        MonitoringWork.wakeUpHandoff(applicationContext) // Called after commit only.
                                                     )
                                                 }
                                             }
@@ -247,7 +263,11 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                             if (alerts != null) {
-                                                AlertsScreen(alerts, onExit = { dashboardPage = DashboardPage.Overview })
+                                                AlertsScreen(
+                                                    alerts,
+                                                    onExit = { dashboardPage = DashboardPage.Overview },
+                                                    onReadStateCommitted = { MonitoringWork.wakeQuietly(applicationContext) }
+                                                )
                                             }
                                         }
                                         DashboardPage.Diet -> {

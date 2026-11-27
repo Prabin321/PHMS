@@ -45,9 +45,45 @@ internal data class DeliveryIdentity(val event: EventIdentity, val channel: Deli
 }
 
 /** Structured reasons (no free text, so no health data can reach a stored reason or a log). */
-internal enum class FailureCode { TRANSIENT, SERVICE_UNAVAILABLE, TIMEOUT }
+internal enum class FailureCode {
+    TRANSIENT, SERVICE_UNAVAILABLE, TIMEOUT,
+    /** Phase 2C: notifications became blocked (permission, app or channel) after the attempt was claimed; needs user action. */
+    NOTIFICATIONS_BLOCKED
+}
 
-internal enum class SkipCode { NOTIFICATIONS_DISABLED, NO_ADDRESS_FOR_CHANNEL, DESIGNEE_OPTED_OUT, DESIGNEE_NOT_AUTHORIZED, CHANNEL_UNAVAILABLE }
+internal enum class SkipCode {
+    NOTIFICATIONS_DISABLED, NO_ADDRESS_FOR_CHANNEL, DESIGNEE_OPTED_OUT, DESIGNEE_NOT_AUTHORIZED, CHANNEL_UNAVAILABLE,
+    /** Phase 2C: the owner already viewed the alert in the app before its notification could be posted. */
+    ALREADY_VIEWED,
+    /**
+     * Phase 2C: an owner-local notification for an alert detected 24 hours ago or more
+     * ([OwnerNotificationExpiry]). Finalized without an attempt; the alert stays in the app.
+     */
+    EXPIRED
+}
+
+/**
+ * Approved product rule (Phase 2C): an owner-local notification is offered only for an alert
+ * detected less than 24 hours ago. Age is measured from the alert's detection (save) time, never
+ * from a historical measurement time. Exactly 24 hours old is expired. A detection time in the
+ * future (for example after the device clock moved back) counts as age 0, so a fresh alert is
+ * never dropped because of a clock change. Applies only to [DeliveryChannel.LOCAL_NOTIFICATION].
+ */
+internal object OwnerNotificationExpiry {
+    const val MAX_AGE_MILLIS = 24 * 60 * 60_000L
+
+    /** Both times are non-negative epoch milliseconds, so the subtraction cannot overflow. */
+    fun isExpired(detectedAt: Long, nowMillis: Long, maxAgeMillis: Long = MAX_AGE_MILLIS): Boolean {
+        require(detectedAt >= 0 && nowMillis >= 0 && maxAgeMillis > 0) { "Invalid time" }
+        return nowMillis > detectedAt && nowMillis - detectedAt >= maxAgeMillis
+    }
+
+    /** Detection times at or before this are expired at [nowMillis] (may be negative: nothing is). */
+    fun cutoff(nowMillis: Long, maxAgeMillis: Long = MAX_AGE_MILLIS): Long {
+        require(nowMillis >= 0 && maxAgeMillis > 0) { "Invalid time" }
+        return nowMillis - maxAgeMillis
+    }
+}
 
 /**
  * Result of one attempt. There is deliberately no "received by designee" value: PHMS can at most

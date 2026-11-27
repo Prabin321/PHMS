@@ -401,10 +401,10 @@ class MonitoringPersistenceTest {
         saved(vitals(signIn(alice)), hr("140"))
         val id = deliveryId(alice)
         val store = AlertDeliveryStore(db, policy, leaseMillis = 30_000)
-        val first = store.claimDue(now).claimed.single()
+        val first = store.claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single()
         assertEquals(1, first.token.generation)
-        assertTrue(store.claimDue(now + 29_999).claimed.isEmpty()) // Lease still held.
-        val second = store.claimDue(now + 30_000).claimed.single() // Expired lease recovered.
+        assertTrue(store.claimDue(now + 29_999, DeliveryChannel.LOCAL_NOTIFICATION).claimed.isEmpty()) // Lease still held.
+        val second = store.claimDue(now + 30_000, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single() // Expired lease recovered.
         assertEquals(2, second.token.generation)
         // The expired holder's late success is stale and changes nothing.
         val stale = store.complete(id, first.token, DeliveryOutcome.PostedLocally, now + 30_001) as AlertDeliveryStore.CompleteOutcome.Applied
@@ -413,13 +413,13 @@ class MonitoringPersistenceTest {
         // The current holder's failure schedules a retry, durably.
         store.complete(id, second.token, DeliveryOutcome.RetryableFailure(FailureCode.TRANSIENT), now + 30_002)
         assertEquals(DeliveryState.Pending(2, now + 30_002 + 120_000, FailureCode.TRANSIENT), store.record(id)!!.state)
-        val third = store.claimDue(now + 200_000).claimed.single()
+        val third = store.claimDue(now + 200_000, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single()
         assertEquals(3, third.token.generation)
         store.complete(id, third.token, DeliveryOutcome.PostedLocally, now + 200_001)
         assertEquals(DeliveryState.Completed(3, DeliveryOutcome.PostedLocally, now + 200_001), store.record(id)!!.state)
         val duplicate = store.complete(id, third.token, DeliveryOutcome.PostedLocally, now + 200_002) as AlertDeliveryStore.CompleteOutcome.Applied
         assertTrue(duplicate.result is AttemptResult.Duplicate)
-        assertTrue(store.claimDue(now + 10_000_000).claimed.isEmpty())
+        assertTrue(store.claimDue(now + 10_000_000, DeliveryChannel.LOCAL_NOTIFICATION).claimed.isEmpty())
     }
 
     @Test
@@ -429,12 +429,12 @@ class MonitoringPersistenceTest {
         val store = AlertDeliveryStore(db, policy, leaseMillis = 30_000)
         var t = now
         repeat(3) {
-            val claim = store.claimDue(t).claimed.single()
+            val claim = store.claimDue(t, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single()
             store.complete(id, claim.token, DeliveryOutcome.RetryableFailure(FailureCode.TIMEOUT), t)
             t += 1_000_000
         }
         assertEquals(DeliveryState.Exhausted(3, t - 1_000_000), store.record(id)!!.state)
-        assertTrue(store.claimDue(t).claimed.isEmpty())
+        assertTrue(store.claimDue(t, DeliveryChannel.LOCAL_NOTIFICATION).claimed.isEmpty())
     }
 
     @Test
@@ -445,11 +445,11 @@ class MonitoringPersistenceTest {
         raw.execSQL("UPDATE alert_deliveries SET attempts = 2 WHERE id = $id") // Attempts without a recorded failure.
         val store = AlertDeliveryStore(db, policy)
         assertNull(store.record(id))
-        val batch = store.claimDue(now + 10_000_000)
+        val batch = store.claimDue(now + 10_000_000, DeliveryChannel.LOCAL_NOTIFICATION)
         assertTrue(batch.claimed.isEmpty())
         assertEquals(1, batch.quarantined) // Taken out of the queue, never attempted.
         assertEquals(MonitoringRowMapper.QUARANTINED, state(id))
-        assertEquals(0, store.claimDue(now + 10_000_000).scanned) // No longer a candidate.
+        assertEquals(0, store.claimDue(now + 10_000_000, DeliveryChannel.LOCAL_NOTIFICATION).scanned) // No longer a candidate.
         assertEquals(AlertDeliveryStore.ClaimOutcome.Malformed, store.claim(id, now + 10_000_000))
         raw.execSQL("UPDATE alert_deliveries SET attempts = 0, state = 'BOGUS' WHERE id = $id")
         assertEquals(AlertDeliveryStore.ClaimOutcome.Malformed, store.claim(id, now))

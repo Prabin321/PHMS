@@ -46,7 +46,14 @@ internal fun AlertsScreen(
     repository: MonitoringRepository,
     onExit: () -> Unit,
     nowMillis: () -> Long = System::currentTimeMillis,
-    zone: ZoneId = ZoneId.systemDefault()
+    zone: ZoneId = ZoneId.systemDefault(),
+    /** Device notification status and permission request (Phase 2C); replaceable in tests. */
+    notificationCard: @Composable () -> Unit = { SystemAlertNotificationCard() },
+    /**
+     * Called after a seen or dismiss change has committed (never before), so the app can request a
+     * coalesced cleanup run that cancels that alert's notification.
+     */
+    onReadStateCommitted: () -> Unit = {}
 ) {
     val display = remember(repository) { repository.newDisplay() }
     LaunchedEffect(display) { display.collectFrom(repository.observeAlerts()) }
@@ -71,7 +78,11 @@ internal fun AlertsScreen(
         scope.launch {
             message = try {
                 when (action()) {
-                    MonitoringRepository.ReadChange.Changed, MonitoringRepository.ReadChange.Unchanged -> null
+                    MonitoringRepository.ReadChange.Changed -> {
+                        onReadStateCommitted()
+                        null
+                    }
+                    MonitoringRepository.ReadChange.Unchanged -> null
                     MonitoringRepository.ReadChange.NotFound, MonitoringRepository.ReadChange.Conflict -> ALERT_UPDATE_FAILED
                 }
             } catch (_: IllegalStateException) {
@@ -90,6 +101,7 @@ internal fun AlertsScreen(
             Text("Monitoring", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text("Alerts", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(ALERTS_NOTE, style = MaterialTheme.typography.bodySmall)
+            notificationCard()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = showDismissed, onClick = { showDismissed = !showDismissed }, label = { Text("Show dismissed") })
             }

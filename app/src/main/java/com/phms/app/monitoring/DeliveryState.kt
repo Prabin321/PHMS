@@ -49,10 +49,13 @@ internal sealed interface DeliveryState {
         }
     }
 
-    /** Attempt [generation] found it cannot succeed for [code]. */
+    /**
+     * Attempt [generation] found it cannot succeed for [code]. For [SkipCode.EXPIRED], [generation]
+     * is the number of attempts already made (0 if none): expiry itself is not an attempt.
+     */
     data class Skipped(val generation: Int, val code: SkipCode, val at: Long) : DeliveryState {
         init {
-            require(generation >= 1 && at >= 0) { "Invalid skip" }
+            require((generation >= 1 || (generation == 0 && code == SkipCode.EXPIRED)) && at >= 0) { "Invalid skip" }
         }
     }
 
@@ -222,6 +225,43 @@ internal object DeliveryRules {
         }
     }
 
+    /**
+     * Returns a claimed but unattempted attempt [token] to PENDING, so it spends no attempt: for
+     * example when notifications became blocked, or the worker stopped, after the claim but before
+     * anything was posted. Only the current in-flight generation can be released (null otherwise),
+     * and the caller saves it as a compare-and-set, so a release can never undo another worker's
+     * claim. The attempt count returns to what it was; because the previous failure code is not
+     * stored with an in-flight row, a restored count above zero records [FailureCode.NOTIFICATIONS_BLOCKED].
+     */
+    fun release(record: DeliveryRecord, token: AttemptToken, nowMillis: Long): DeliveryRecord? {
+        require(nowMillis >= 0) { "Invalid time" }
+        val state = record.state
+        if (token.delivery != record.identity || state !is DeliveryState.InFlight || state.generation != token.generation) return null
+        val made = state.generation - 1
+        return record.copy(state = DeliveryState.Pending(made, maxOf(nowMillis, state.claimedAt), if (made == 0) null else FailureCode.NOTIFICATIONS_BLOCKED))
+    }
+
+    /**
+     * Finalizes an owner-local delivery whose alert is too old to notify ([OwnerNotificationExpiry])
+     * as SKIPPED / EXPIRED without an attempt: a PENDING delivery keeps its attempt count, and an
+     * IN_FLIGHT one only once its lease has expired (that attempt counts as made). Null if the
+     * delivery is not eligible (another channel, final, or an unexpired lease).
+     */
+    fun expire(record: DeliveryRecord, nowMillis: Long): DeliveryRecord? {
+        require(nowMillis >= 0) { "Invalid time" }
+        if (record.identity.channel != DeliveryChannel.LOCAL_NOTIFICATION) return null
+        val made = when (val state = record.state) {
+            is DeliveryState.Pending -> state.attemptsMade
+            is DeliveryState.InFlight -> if (state.leaseUntil <= nowMillis) state.generation else return null
+            else -> return null
+        }
+        val at = when (val state = record.state) {
+            is DeliveryState.InFlight -> maxOf(nowMillis, state.claimedAt)
+            else -> nowMillis
+        }
+        return record.copy(state = DeliveryState.Skipped(made, SkipCode.EXPIRED, at))
+    }
+
     /** Deliveries that may be claimed now, oldest first (stable by owner, event and target). Uses persisted owners only. */
     fun due(records: Collection<DeliveryRecord>, nowMillis: Long, policy: RetryPolicy): List<DeliveryRecord> =
         records.filter { isClaimable(it, nowMillis, policy) }.sortedWith(
@@ -239,10 +279,10 @@ internal object DeliveryRules {
 }
 
 /**
- * One device notification for the owner-notification attempts claimed in one worker run, whichever
- * account they belong to. The text is the generic Phase 1 text; the notification is collapsed
- * under one [TAG] so repeated alerts do not stack or reveal how many alerts, or whose, there are.
- * Designee deliveries never produce a device notification.
+ * The owner-notification attempts among [covers] and their generic Phase 1 text. Designee
+ * deliveries never produce a device notification. Phase 2C posts one notification per delivery
+ * under [TAG] (id from `OwnerNotifications.notificationId`), so alerts and accounts never overwrite
+ * each other; the text is identical for all of them, so it reveals neither the alert nor its owner.
  */
 internal data class LocalNotificationPlan(val text: NotificationText, val covers: List<AttemptToken>) {
     companion object {

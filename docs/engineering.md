@@ -821,3 +821,77 @@ It never contains measured values, units, limits, medicine names, interaction de
 - **COMM-005:** e-mail and SMS delivery on the emulator.
 - **Defaults:** the generic notification text and the retry defaults.
 - **Backup and export:** whether alerts are included.
+
+## Monitoring Phase 2A, MON-004 alert infrastructure without persistence (`feature/monitoring-phase2`, from `dceb8df`)
+
+**Status.** Phase 2A adds reusable, tested MON-004 logic and a standalone list component that need no database or teammate changes. **Nothing is wired into the app.**
+- No Room table, DAO, migration, schema version change, WorkManager, notification, permission, manifest or Gradle change.
+- No change to `MainActivity`, `AuthenticatedScreen`, `VitalSignsService`, `VitalSignsRepository` or Vital Signs behaviour.
+- Production still passes `VitalAlertHandoff.NotIntegrated`, and no second no-op exists.
+- **MON-004 is not complete:** no alert is stored, shown in the app's navigation, notified, or sent to designees.
+
+**Implemented (pure logic, reusing the Phase 1 models):**
+- `AlertState.kt`:
+  - `AlertRecord`: future row id + recorded `MonitoringEvent` + `AlertReadState` (`Unread` → `Seen` → `Dismissed`; dismissing also marks seen).
+  - **Read rules:** the owner is checked first, always, including for replays.
+    - A change already in effect (seeing a seen or dismissed alert, dismissing a dismissed one) is an idempotent replay that returns `Unchanged` whatever the clock says, so a stale mark-seen never reverts a dismissal.
+    - Real changes keep times monotonic: after a clock rollback they are recorded at the earliest consistent time (the detection time or the first seen time) instead of failing.
+  - **`AlertListRules`:** owner-only, newest first (detection time, then occurrence time, then id), dismissed hidden unless requested, and an unread count.
+- `DeliveryState.kt`, the **attempt model** (revised after review):
+  - Three separate identities: the event, the delivery, and one attempt (`AttemptToken` = delivery + generation, starting at 1).
+  - **States:** `Pending`(attempts made, next time, last failure) and `InFlight`(generation, claimed at, lease until) are active. `Completed` (generation + posted locally or handed off), `Skipped` (generation + code) and `Exhausted` (attempts made) are final and distinct. Construction rejects inconsistent states and completion outcomes impossible for the channel.
+  - **`DeliveryRules.claim`** is the only way an attempt starts. A due pending delivery, or an in-flight one whose lease has expired (that attempt then counts as made), becomes `InFlight` with the next generation. Otherwise it reports `NotDue`, `AlreadyClaimed` or `AlreadyFinal`. If the budget is already used (including after `maxAttempts` is lowered), it becomes `Exhausted` (`BudgetExhausted`). A retry time becoming due is not an attempt.
+  - **`DeliveryRules.complete`** accepts a result only from the token of the attempt currently in flight.
+    - **Accepted:** completes, skips, exhausts, or schedules a retry. A failure on an attempt at or beyond a lowered budget exhausts instead.
+    - **Duplicate:** the same result for the attempt that already recorded it.
+    - **Rejected:** `STALE_ATTEMPT` (an older generation), `NO_ACTIVE_ATTEMPT` (nothing claimed, a never-claimed generation, or a different result for a finished attempt) or `WRONG_DELIVERY`.
+    - So a stale success can never complete a later delivery, and a stale failure can never consume a retry.
+  - **Overflow:** generations stay at most `maxAttempts`, so counts near `Int.MAX_VALUE` cannot overflow; lease times saturate at `Long.MAX_VALUE`.
+  - **`DeliveryRules.due`:** claimable deliveries only (due and within budget, or an expired lease with budget left), oldest first and stable, using persisted owners.
+  - **Delivery semantics:** at-least-once; an expired attempt may already have reached its target, and exactly-once is not claimed.
+  - **`LocalNotificationPlan.forClaimed`:** one collapsed device notification (tag `phms-monitoring`, generic text) covering only claimed owner-notification attempts across accounts. Designee attempts never produce a device notification.
+- `AlertPresentation.kt`:
+  - `AlertListItem` (title, reason, time, unread/dismissed/urgent, state and content descriptions).
+  - **Reasons name the alert kind**, and for vitals only the vital type label (for example "A Heart rate reading was outside your limits."). They show no values, units, limits, ids, source ids or medicine details.
+  - Times are formatted in a given zone; historical and epoch-zero readings are supported.
+- `Mon004Recording.kt`: **the single MON-004 integration point** (defined, not yet called).
+  - **What it does:** checks that the writer and reading owner match, converts the existing `VitalOutOfLimitEvent` (dropping values), builds the `EventDeliveryPlan` (owner notification; designees only when authorized for that owner), and records it through the transaction-bound writer.
+  - **Its result:** `wakeDelivery` is true only for a newly recorded alert.
+  - **Phase 2 wiring:** call it inside `VitalSignsRepository.inTransaction` when the existing in→out rule fires, so the alert and deliveries commit or roll back with the reading. The final in-transaction session check stays authoritative, and database unique keys reject duplicates. After commit, an optional worker wake-up is a latency optimization only; the periodic worker is the delivery guarantee.
+- `AlertsList.kt`: a stateless Compose list.
+  - **Behaviour:** shows items in the given order, with an empty state ("No alerts"). Status is written out as text ("Unread", "Seen", "Dismissed", "Urgent"), not colour alone, and also set as the state description.
+  - **Actions:** "Mark as seen" for unread alerts and "Dismiss" for any alert not yet dismissed. Their accessibility labels include that alert's reason and time, so cards with the same title are distinguishable (fixed after review: they were identical).
+  - **Not connected** to Room, `SessionDisplay` or navigation.
+
+**Tests.**
+- JVM: `AlertStateAndPresentationTest` (7) and `DeliveryAndMon004Test` (10), plus the Phase 1 Monitoring tests (23). They cover:
+  - ordering and owner separation; read transitions, including replays and real changes after clock rollback;
+  - stale, duplicate and unmatched attempt results; claims, leases and recovery;
+  - budget exhaustion and lowered budgets; counts near `Int.MAX_VALUE`; malformed states;
+  - due selection; notification privacy; MON-004 recording idempotency and ownership.
+- Compose: `AlertsListTest` (4), standalone with in-memory data. Its dismiss test targets one specific card and checks that the other alerts are unchanged.
+
+**Phase 2B database responsibilities (required; not implemented).**
+1. **Claiming:** atomically claim a due delivery with one conditional update that sets the next attempt generation and a lease expiry (for example `UPDATE … SET state='IN_FLIGHT', generation=generation+1, leaseUntil=? WHERE id=? AND (state='PENDING' AND nextAttemptAt<=? OR state='IN_FLIGHT' AND leaseUntil<=?) AND attempts<?`), so two workers cannot both claim the same attempt.
+2. **Completing:** accept a result only with a conditional update matching the current generation and in-flight state (the holder of the current generation).
+3. **Recovery:** reclaim expired leases (the expired attempt counts as made).
+4. **Concurrency tests:** prove that two concurrent claims yield exactly one winner.
+5. **Validation at the Room boundary:** revalidate state consistency and channel/outcome compatibility when reading or updating rows, and treat hydrated rows as untrusted until validated.
+6. **Read state:** apply seen/dismissed as conditional, owner-scoped updates (`WHERE id=? AND userId=? AND state=…`).
+7. **Designees at creation:** validate ownership and consent through an authoritative account-scoped database query before creating delivery rows.
+8. **Designees at delivery:** recheck eligibility (still owned, still opted in, address present) immediately before each delayed designee attempt; skip with a structured code if not.
+9. **WorkManager:** provides retry and recovery opportunities, not guaranteed delivery timing.
+10. **Handoff is not receipt:** keep a successful handoff (`HandedOff`) distinct from confirmed recipient receipt, which PHMS cannot observe.
+
+**Remaining for Room v10 (Phase 2B, after Prabin and Mark confirm the version and ownership).**
+- `alerts` and `alert_deliveries` entities, DAOs and `MIGRATION_9_10` with migration tests.
+- A private transaction-bound `MonitoringEventWriter` inside `VitalSignsRepository`.
+- Calling `Mon004Recording` from `VitalSignsService` inside the transaction.
+- An owner-scoped alerts query through `SessionDisplay`, read-state writes, and the Alerts screen in navigation.
+- The rollback, concurrency, mismatch, unauthorized-designee and escaped-writer instrumentation tests listed in Phase 1.
+
+**Remaining for notifications and Communication.**
+- WorkManager (dependency approval).
+- `POST_NOTIFICATIONS` and the notification channel (manifest approval).
+- Draining due deliveries with `DeliveryRules`/`LocalNotificationPlan`.
+- Designees and `AlertSender` (Communication); the COMM-005 e-mail/SMS approach.

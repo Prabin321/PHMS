@@ -63,6 +63,7 @@ internal fun AuthenticatedScreen(
     onVitalSigns: () -> Unit,
     onMedication: () -> Unit = {},
     onCommunication: () -> Unit = {},
+    onEmergencyContacts: () -> Unit = {},
     onAlerts: () -> Unit,
     onDoctors: () -> Unit,
     onDiet: () -> Unit,
@@ -184,7 +185,7 @@ internal fun AuthenticatedScreen(
                         onClick = { go(onAlerts) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     NavigationDrawerItem(label = { Text("Communication") }, selected = false, onClick = { go(onCommunication) }, modifier = Modifier.padding(horizontal = 12.dp))
-                    PendingItem("Emergency Contacts")
+                    NavigationDrawerItem(label = { Text("Emergency Contacts") }, selected = false, onClick = { go(onEmergencyContacts) }, modifier = Modifier.padding(horizontal = 12.dp))
                     DrawerSection("Data Maintenance")
                     NavigationDrawerItem(
                         label = { Text("Add Medicine Type") }, selected = false,

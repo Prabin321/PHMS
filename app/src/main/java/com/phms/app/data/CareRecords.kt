@@ -52,6 +52,27 @@ internal interface CareDao {
     @Query("SELECT * FROM care_records WHERE id = :id")
     suspend fun byId(id: Long): CareRecord?
 
+    /** Designee contacts of [userId] (Designee Delivery Stage 2), oldest first. Every other kind is untouched. */
+    @Query("SELECT * FROM care_records WHERE userId = :userId AND kind = 'designee' ORDER BY id")
+    suspend fun designees(userId: Long): List<CareRecord>
+
+    @Query("SELECT * FROM care_records WHERE userId = :userId AND kind = 'designee' ORDER BY id")
+    fun observeDesignees(userId: Long): Flow<List<CareRecord>>
+
+    /** One designee contact, only if it is [userId]'s. */
+    @Query("SELECT * FROM care_records WHERE id = :id AND userId = :userId AND kind = 'designee'")
+    suspend fun designee(id: Long, userId: Long): CareRecord?
+
+    /** Compare-and-set on a designee contact's stored details and status; owner and kind are fixed. */
+    @Query("""
+        UPDATE care_records SET details = :details, status = :status
+        WHERE id = :id AND userId = :userId AND kind = 'designee' AND details = :expectedDetails AND status = :expectedStatus
+    """)
+    suspend fun updateDesignee(id: Long, userId: Long, expectedDetails: String, expectedStatus: String, details: String, status: String): Int
+
+    @Query("DELETE FROM care_records WHERE id = :id AND userId = :userId AND kind = 'designee'")
+    suspend fun deleteDesignee(id: Long, userId: Long): Int
+
     /** Compare-and-set on a still-open dose's schedule (the persisted reminder count). */
     @Query("UPDATE care_records SET details = :details WHERE id = :id AND kind = 'medication' AND status = 'Recorded' AND details = :expected")
     suspend fun updateDetails(id: Long, expected: String, details: String): Int

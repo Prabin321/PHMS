@@ -33,7 +33,8 @@ A reproducible, roughly 15-minute walkthrough of the integrated Vital Signs, Mon
 | 10a | Add `Warfarin` (from the medicine types), then add `Aspirin` | The "Interaction check (demonstration only)" dialog: "With Warfarin: listed as LIFE-THREATENING in the demonstration data", the PHMS demo interactions v1 disclosure, and "Verify only acknowledges this PHMS demonstration warning. It is not medical clearance…". **Cancel** saves nothing. **Verify and save** saves it; Alerts gains one "Medication conflict" alert naming the demonstration source (no medicine names), and a generic notification follows (best effort). |
 | 11 | Communication | Dr. Demo Fictional listed; the missed-dose and vital alerts listed by generic title; "Nothing is sent automatically, delivery is not confirmed…" |
 | 12 | Communication → Email Dr. Demo Fictional → back | The device's e-mail app opens (a hand-off). History shows "Composer opened (not confirmed sent)". **Nothing is sent by PHMS.** |
-| 13 | Logout → sign in as Demo Bob → Alerts, Medication, Communication | No alerts, no doses, no doctors: none of Alice's data |
+| 12a | Drawer → Emergency Contacts → Add emergency contact → `Demo Contact (fictional)`, phone 202-555-0198, email `demo.contact@example.test`, check both "This person agreed…" boxes → Save contact | The contact is listed with "Text messages: agreed (confirmed by you)" and "Email: agreed (confirmed by you)". **Nothing is sent or opened.** Then Revoke → confirm: "Revoked: no alerts are offered to this contact" |
+| 13 | Logout → sign in as Demo Bob → Alerts, Medication, Communication, Emergency Contacts | No alerts, no doses, no doctors, no contacts: none of Alice's data |
 | 14 | Logout → sign in as Demo Alice → Settings → Delete Account → password → Delete my account permanently | Signed out; Alice's readings, doses, alerts and notifications are gone |
 
 **Optional:** for reminder repetition, record a dose and ignore it. A reminder follows every 5 minutes, up to 5 accepted reminders, then "Missed (unacknowledged)" with an alert, about 30 minutes in all.
@@ -44,12 +45,13 @@ A reproducible, roughly 15-minute walkthrough of the integrated Vital Signs, Mon
 - **MON-004 owner part:** a durable alert, the authenticated Alerts screen, a best-effort generic local notification, and persisted read state.
 - **MED-001 / MED-003 / MED-004 / MED-005 owner parts and MON-003 owner part:** dose scheduling, generic reminders, taken versus missed, and exactly one missed-dose alert.
 - **Isolation and cleanup:** account isolation across logout and account switch; deletion cleanup.
+- **Emergency contacts (Designee Stage 2):** owner-scoped storage, per-channel consent confirmed by the owner (not verified by PHMS), revocation and deletion.
 - **Communication:** a manual hand-off to the device's own apps only.
 
 ## What this does NOT demonstrate (incomplete SRA requirements)
 
 - **No automatic SMS or e-mail, and no designee delivery** (MON-002, MON-003 and MON-004 designee parts, COMM-001 "Message sent", COMM-005). Opening a composer is not delivery.
-- **No emergency contacts or designee opt-in:** doctors are not designees (COMM-003 for emergency contacts).
+- **Emergency contacts are stored, but receive nothing:** step 12a only manages contacts and the owner's consent confirmation. No alert is planned for them or handed off yet, so contact management alone does **not** demonstrate alert delivery. Doctors are never designees.
 - **No clinical interaction checking:** the check (MED-002, MON-001, MON-002) uses four demonstration pairs only. Verify is a provisional acknowledgment, not medical clearance.
 - **No prescription-complete state** (MED-004) and no received doctor replies (COMM-002; replies are entered by hand).
 - **The reminder omits the user's name**, which MED-003 asks for (a team decision under the privacy rule).

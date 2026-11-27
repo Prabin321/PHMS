@@ -41,6 +41,7 @@ import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
 import com.phms.app.data.CommunicationRepository
+import com.phms.app.data.DesigneeRepository
 import com.phms.app.data.MedicationRepository
 import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.VitalSignsRepository
@@ -58,7 +59,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Medication, Communication, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Medication, Communication, EmergencyContacts, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -270,6 +271,15 @@ class MainActivity : ComponentActivity() {
                                                 CommunicationScreen(communication, onExit = { dashboardPage = DashboardPage.Overview })
                                             }
                                         }
+                                        DashboardPage.EmergencyContacts -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val contacts = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { DesigneeRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (contacts != null) {
+                                                EmergencyContactsScreen(contacts, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
                                         DashboardPage.VitalSigns -> {
                                             // Bound to this login only; a new login (even to the same account) recreates it.
                                             val vitals = remember(userId) {
@@ -372,6 +382,7 @@ class MainActivity : ComponentActivity() {
                                             onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },
                                             onMedication = { dashboardPage = DashboardPage.Medication },
                                             onCommunication = { dashboardPage = DashboardPage.Communication },
+                                            onEmergencyContacts = { dashboardPage = DashboardPage.EmergencyContacts },
                                             onAlerts = { dashboardPage = DashboardPage.Alerts },
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onDiet = { dashboardPage = DashboardPage.Diet },

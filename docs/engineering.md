@@ -1638,3 +1638,97 @@ Deliveries are planned only when an alert is first recorded: adding a designee n
 - **The Alerts-screen handoff:** listing pending designee handoffs, the tap → `AndroidComposerLauncher`, and showing results honestly ("Opened your messaging app. PHMS cannot confirm it was sent.").
 - **A relevance window:** whether pending designee deliveries expire, like the owner's 24-hour rule.
 - **Automatic delivery:** none, by design under the SRA's device-app constraint. Automatic SMS would need `SEND_SMS`, explicit approval and a new outcome; backend e-mail is out of scope (secrets, cost).
+
+## Designee Delivery Stage 2: emergency contacts (`feature/designee-delivery`, over `a42c6c1`)
+
+Emergency contacts (designees) are stored, managed on an Emergency Contacts screen, and served to Monitoring through `RoomDesigneeDirectory`. **No Monitoring event producer uses the directory yet and there is no Alerts-screen handoff, so no alert ever reaches a contact. Contact management alone does not demonstrate alert delivery.** Room v11 is unchanged (no schema, migration or exported-schema change). The only DAO change is new owner-scoped queries. No dependency or permission was added.
+
+**Why `care_records` is safe for this.** I checked every reader of the table before using it:
+- **Ownership:** rows already have an owner `userId` with a foreign key that cascades on account deletion.
+- **Stable ids:** the id is `AUTOINCREMENT`, so it is **never reused**. A pending `contact:{id}` delivery can therefore never be redirected to a contact created later.
+- **No interference:** every Medication query filters `kind = 'medication'`, Communication reads only its own kinds, and the background reminder paths check `kind` before acting. A `designee` row is invisible to all of them, and a test proves medication status and detail writes cannot touch one, even by id.
+- **Other modules:** Data Maintenance backup and restore and Search do not read `care_records`. Contacts are therefore **not** in the encrypted backup, a known limitation and a decision for Prabin.
+- **Doctors:** they stay in their own table and are never designees.
+
+**Storage format (kind `designee`, format 1).**
+- **Columns:** `title` is the fixed text "Emergency contact", so no name sits in a generic column. `status` is `Active` or `Revoked`, mirroring the JSON.
+- **The `details` JSON:** exactly these keys: `v`, `name`, `phone` (canonical E.164 or null), `email` (or null), `smsConsentAt`, `emailConsentAt`, `revokedAt`, `revision`.
+- **Strict decoding**, which fails closed:
+  - an unknown or missing key, a wrong type or an unsupported version;
+  - an invalid name, number or address, or no destination at all;
+  - consent without its destination, or a revoked contact that still has consent;
+  - a status mismatch, or text that is not exactly the canonical encoding.
+
+  A malformed row is never in the directory, so it is never used for delivery. The screen lists it as unreadable and offers only Delete.
+- **Concurrent edits:** every write is an owner-scoped compare-and-set on the stored text and status, with a `revision` the screen must echo back. A concurrent edit is reported as "changed", and nothing is written.
+- **What Monitoring stores:** event keys and delivery rows still hold only `contact:{id}`. Destinations are never stored there.
+
+**Validation (`DesigneeValidation`, pure).**
+- **Name:** required, at most 80 characters, no control characters.
+- **Destinations:** at least one of phone or e-mail.
+  - **Phone:** the app's existing per-region phone rule, stored as E.164; an extension is rejected for SMS.
+  - **E-mail:** the existing e-mail rule plus Stage 1's single-`@` and length checks.
+- **Consent:** a channel's consent needs a valid destination for it.
+- **Duplicates:** another contact of the same account with the same number, or the same address ignoring case, is refused. Revoked contacts count too, so the owner edits or deletes that one instead. Accounts are independent.
+- **Limit:** at most 20 contacts.
+
+**Consent and revocation.** Consent is the owner's confirmation that the person agreed. PHMS records the time and **does not verify the agreement**, and the screen says so.
+
+| Action | Effect |
+| --- | --- |
+| Add with a box checked | That channel's consent starts now |
+| Edit, name only | Consent times kept |
+| Edit to a new number or address | That channel's consent restarts now (if re-confirmed) or ends |
+| Uncheck a channel | That channel is withdrawn |
+| Revoke | `revokedAt` set, both consents cleared; the contact is kept |
+| Edit a revoked contact with a box checked | Restores it, with consent starting now; without any box it stays revoked |
+| Delete | The row is removed; its id is never reused |
+
+Under Stage 1's rule (consent must predate the alert, and the contact is re-checked just before a handoff), **deliveries created before** a revocation, an address change, a restoration or a deletion are skipped, not handed to the new state:
+- revoked or re-consented: `DESIGNEE_OPTED_OUT`;
+- deleted: `DESIGNEE_NOT_AUTHORIZED`.
+
+A rename does not affect them. New alerts use the contacts as they are when recorded, and there is no backfill.
+
+**Session and account isolation.**
+- **The repository:** `DesigneeRepository` is bound to one login (`SessionBinding`, recreated per login in `MainActivity`). Reads are session-tagged snapshots shown through `SessionDisplay`, so after logout or an account switch nothing is rendered and a stale login observes nothing.
+- **Writes:** every write checks the session before and at the end of its Room transaction. A session that ends inside the transaction rolls the write back.
+- **Owner scoping:** every query has `userId` and `kind` predicates. Another account's id is "not found" for edit, revoke and delete.
+- **The directory:** `RoomDesigneeDirectory` has no session. It is meant for the recording transaction and the handoff re-check, and always uses the alert's persisted owner.
+
+**Screen.** The drawer's "Emergency Contacts · Coming soon" item is now a working destination. It provides:
+- a list of contacts (name, number, address, per-channel status, revoked state) and an empty state;
+- add and edit forms using the shared phone field, with field errors;
+- two per-channel consent checkboxes, each with an explanation that PHMS does not verify the agreement;
+- Revoke and Delete confirmation dialogs.
+
+It states that saving a contact sends nothing, and it opens no app.
+
+**Tests.**
+- **JVM `DesigneeValidationTest` (5):**
+  - SMS-only, e-mail-only, both, and no consent;
+  - every field error, including consent without a destination;
+  - the consent-time rules;
+  - redacted `toString`;
+  - phone fields shown back for editing.
+- **Instrumented `DesigneeStorageTest` (8):**
+  - add, list, edit, revoke, restore and delete with consent times, and stale revisions;
+  - invalid input, duplicates (per account, including revoked contacts) and the 20-contact limit;
+  - 19 malformed or unsupported JSON variants plus status, title and kind mismatches; unreadable rows listed but never in the directory;
+  - cross-account and stale-session isolation, and a final-check rollback;
+  - account deletion cascading, with Medication, Communication and doctor data unaffected;
+  - pending deliveries after a rename, an address change, revocation and deletion, plus new alerts and no id reuse;
+  - directory storage failures;
+  - a v11 file built from `11.json` opening without migration with contacts added and persisted, and a v10 file upgrading and storing contacts.
+- **Instrumented `EmergencyContactsScreenTest` (3):** the empty state, validation and consent errors, e-mail-only save; add, edit, revoke and delete through the dialogs; a duplicate refused; nothing shown after logout.
+- **Instrumented `EmergencyContactsNavigationTest` (1):** the drawer opens the screen, a contact is saved, and logout hides it.
+
+**Blockers before alerts reach contacts (Stage 3).**
+- **Producers:** pass `RoomDesigneeDirectory` to `MonitoringRecorder` from Vital Signs (Sabik), missed doses with their `MissedDoseCause`, and conflicts. The Medication call sites are Mark's code, and the self-reported policy needs a team decision.
+- **Alerts screen:** list pending designee handoffs, launch `AndroidComposerLauncher` on tap, and word the results honestly.
+- **Open decisions:**
+  - whether contacts belong in the encrypted backup (Prabin);
+  - whether Communication should list emergency contacts for manual text and call (Mark, COMM-003);
+  - a relevance window for pending designee deliveries;
+  - the final message wording;
+  - MON-002 "or" versus "and".

@@ -1269,3 +1269,95 @@ It never contains measured values, units, limits, medicine names, interaction de
   - **`MedicationMonitoringAcceptanceTest`:** a dose created on the Medication screen; its reminder fired and counted; taken (no alert, reminders stop); a second dose missed (exactly one alert, shown and posted); duplicate callbacks change nothing; invisible to another account; removed by account deletion.
 - **Defect fixed:** the dashboard's Alerts card still read "Out-of-limit readings" although it also lists missed-dose alerts since the Medication integration. It now reads "Vital and medication alerts"; the two tests that navigate by that label were updated.
 - **Test isolation, not a product defect:** the app's login session is process-wide. A test that ended while signed in, followed by out-of-band deletion of its account, left the next test signed in as a deleted account (its first reading failed a foreign-key check). The acceptance helpers now end any inherited session first and wait for the expected account. In the app, deleting an account signs out first.
+
+## Drug interactions, Stage 1: demonstration engine (`feature/drug-interactions`, from `7504e0b`)
+
+**Status.** A reusable, tested interaction-checking engine only. **Nothing is wired in:** scheduling is unchanged, there is no Verify/Cancel flow and no dose-time check, no conflict alert is recorded, and no designee is notified. MED-002, MON-001 and MON-002 stay incomplete and unticked. Room v11 is unchanged (no entity, migration or `11.json` change).
+
+**SRA check.** The 10/29/2026 SRA Increment 2 document (`CSE 3310 SRA - Increment 2 - PHMS(new).docx`) matches `requirements.md` for MED-001, MED-002, MON-001 and MON-003, with one difference:
+- **MON-002:** the SRA says "sends an immediate alert and notifies the individual **or** designees", where `requirements.md` has "to the user **and** designees". Stage 2 designee semantics must follow the SRA wording; confirm with the team.
+- **Signature:** that document's approval table lists names but contains no signature text, so its signed status could not be confirmed from the file.
+- **Data source:** neither the SRA nor the term project specification names an interaction data source.
+
+**Data: PHMS demo interactions v1 (`DemoInteractionSource`).**
+- **Contents:** an in-code fixture of exactly the four entries this contract lists under `drug_interactions` (§3.2), with their written severities:
+  - `pdi-1` aspirin + warfarin (life-threatening);
+  - `pdi-2` nitroglycerin + sildenafil (life-threatening);
+  - `pdi-3` clarithromycin + simvastatin (life-threatening);
+  - `pdi-4` ibuprofen + lisinopril (moderate).
+- **Identity:** source `phms-demo-interactions`, version `1`; entry ids are opaque and stable.
+- **Vocabulary:** the eight starter names.
+- **Wording:** display wording names the dataset and its classification only, plus "Demonstration data only. Not a medical reference and not a safety check." No mechanism, dosage or advice.
+- **Not clinically validated.** A pair it does not list is never "safe".
+- **Design difference (team approval pending):** §3.2 describes a Room `drug_interactions` table. This in-code source is a proposed alternative that avoids a v12 migration; **it does not implement that table**. The engine depends only on `InteractionSource`, so a table-backed or other source can replace it unchanged.
+
+**Explicit results (minimal contract extension).**
+- **`InteractionSource.check(pair)`** returns `InteractionLookup`. Its default implementation comes from the existing `lookup()`, so existing sources still compile. The four results:
+  - `Listed` (source-stated report);
+  - `NotListed` (both medicines known, no entry);
+  - `UnknownMedication` (a name outside the source's vocabulary);
+  - `Unavailable` (the source cannot answer; `UnavailableInteractionSource` models it).
+- **`InteractionMatcher.check(candidate, others)`** returns `InteractionCheck`: the listed findings plus the ids that were not listed, unknown, same-named, or unavailable.
+- **Outcomes**, in this order:
+  - `LIFE_THREATENING_LISTED`;
+  - `LISTED`;
+  - `UNAVAILABLE`;
+  - `INCOMPLETE` (an unknown medicine was involved);
+  - `NONE_LISTED` (every pair checked, none listed; **not** a statement of safety).
+- **`conflicts()`** remains, documented as findings-only; callers that decide anything must use `check()`.
+
+**Stable medication-series identity (no schema change).**
+- **Definition:** a series is identified by its **first dose's `care_records` row id**. A first dose stores nothing. Every successor created by `MedicationDoses.finish` stores the series it continues in its schedule JSON (`series`), so doses of one recurring medication share one id.
+- **Compatibility:** rows written before this field existed decode with the deterministic fallback "series = own row id". A recurring medication that pre-dates the field therefore starts a new series at each such dose, after which its successors keep it.
+- **Uniqueness:** row ids are unique across accounts; two medications with the same name are separate series.
+- **Scheduling:** unaffected.
+
+**Comparison (`MedicationInteractionChecker`, `ActiveMedications`).**
+- **What is compared:** one candidate series against the **same owner's** other active series. Only that owner's rows count, of kind `medication`, status `Recorded`, with a decodable schedule.
+- **Rules:**
+  - several open doses of one series count once;
+  - same-named series are reported as `sameName`, not as an interaction;
+  - a candidate is never compared with itself;
+  - another owner's dose is rejected;
+  - findings are sorted by (lower id, higher id).
+- **Privacy:** findings identify pairs by series ids and the source's classification only; names never enter event keys, `toString` output or logs.
+
+**Stage 2 integration plan (not implemented; needs the decisions below).**
+1. **MED-002 at scheduling:** in `MedicationRepository`, inside its authorized transaction, read the owner's open doses, run `MedicationInteractionChecker.check` for the new medication, and present the outcome.
+   - If a conflict is listed, show the conflict and the demo disclosure with Verify/Cancel. Verify re-runs the check inside the save transaction (the active set may have changed) and saves; Cancel saves nothing.
+   - A listed life-threatening conflict becomes `MonitoringEvent.MedicationConflict(trigger = AtScheduling(series))`, recorded through `MonitoringRecorder.recordInTransaction` in the same transaction.
+   - `UNAVAILABLE` / `INCOMPLETE` are shown as "could not be fully checked", never as safe.
+2. **MON-001 / MON-002 at dose time:** in `MedicationReminderEngine.fire`, once a dose is due, check its series in one transaction and record `MedicationConflict(trigger = AtDoseTime(doseId))` for a listed life-threatening pair.
+   - The event key and unique index make repeated alarms idempotent.
+   - It runs even while notifications are blocked.
+   - Reminders continue (`phases.md`: conflict checks must not suppress missed-dose handling).
+3. **Mapper:** `MonitoringRowMapper` gains `MEDICATION_CONFLICT` decoding in the existing columns:
+   - `sourceId` = the trigger id, `sourceRevision` = 0, `sourceCode` = the entry id;
+   - pair and trigger from the event key; the life-threatening flag from urgency;
+   - the source must be the known demo source, otherwise the row is malformed.
+
+   Owner delivery then flows through the existing worker, generic text and 24-hour expiry.
+4. **Designees (MON-002 / COMM-005):** depend on Communication (emergency contacts, opt-in, `AlertSender`). Until then the plan's designees stay `none`, and no automatic SMS or e-mail exists.
+
+**Decisions requiring team approval.**
+- the in-code demo source versus the §3.2 table;
+- the four fixtures and their "life-threatening" labels as demonstration data, and the user-facing wording;
+- the series id in the schedule JSON;
+- which conflicts require Verify (any, or only life-threatening);
+- what "Verify" means (acknowledgement, not medical clearance);
+- behavior when the source is unavailable or a medicine is unknown;
+- whether names must be chosen from the catalog for checking;
+- whether reminders continue after a dose-time conflict;
+- the MON-002 "or" versus "and" designee wording.
+
+**Tests.**
+- **JVM `DemoInteractionSourceTest` (7):**
+  - identity and the four entries;
+  - every pair in both orders, with its id, classification and disclosure;
+  - normalization;
+  - not listed versus unknown versus unavailable;
+  - matcher bookkeeping and ordering;
+  - outcomes that never become `NONE_LISTED` when incomplete;
+  - event keys and logs without names.
+- **JVM `MedicationInteractionCheckerTest` (6):** series fallback and validation; duplicate doses of one series; same-named distinct series; account separation; checking an existing dose; an unavailable source; redaction.
+- **Instrumented `MedicationSeriesTest` (3):** JSON round trip and compatibility with Mark's and the integration formats; series propagation through real successor doses, including a pre-existing row; active series read from real rows (finished, malformed and other accounts' rows excluded).

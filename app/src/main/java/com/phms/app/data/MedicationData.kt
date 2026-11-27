@@ -29,6 +29,8 @@ import org.json.JSONObject
  * - [remindersSent]: MED-003 reminders **accepted by Android** (posting succeeded). A refused or
  *   failed post never counts. Acceptance does not mean the user saw it.
  * - [lastReminderAt]: when the last accepted reminder was posted.
+ * - [series]: the medication series this dose continues (the first dose's row id); see
+ *   [MedicationSeries]. Absent on a first dose and on rows written before it existed.
  * - [reservation] / [reservedAt]: a short-lived claim by one alarm callback that is about to post,
  *   so duplicate callbacks cannot both post or both count. A reservation older than
  *   `MedicationReminderPolicy.RESERVATION_TIMEOUT_MILLIS` is abandoned (its process died) and may
@@ -43,7 +45,8 @@ internal data class ReminderSchedule(
     val remindersSent: Int = 0,
     val lastReminderAt: Long? = null,
     val reservation: String? = null,
-    val reservedAt: Long? = null
+    val reservedAt: Long? = null,
+    val series: Long? = null
 ) {
     fun encode(): String = JSONObject().put("dosage", dosage).put("frequency", frequency).put("time", time.toString())
         .put("start", start.toString()).put("end", end.toString()).put("reminders", remindersSent)
@@ -51,9 +54,10 @@ internal data class ReminderSchedule(
             lastReminderAt?.let { put("lastReminder", it) }
             reservation?.let { put("reservation", it) }
             reservedAt?.let { put("reservedAt", it) }
+            series?.let { put("series", it) }
         }.toString()
 
-    /** The same schedule with no reminder state (for a successor dose). */
+    /** The same schedule with no reminder state (for a successor dose); the series is kept. */
     fun fresh(): ReminderSchedule = copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null)
 
     fun at(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Long = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
@@ -95,8 +99,10 @@ internal data class ReminderSchedule(
                 LocalDate.parse(j.getString("start")), LocalDate.parse(j.getString("end")), j.optInt("reminders", 0),
                 if (j.has("lastReminder")) j.getLong("lastReminder") else null,
                 if (j.has("reservation")) j.getString("reservation") else null,
-                if (j.has("reservedAt")) j.getLong("reservedAt") else null
+                if (j.has("reservedAt")) j.getLong("reservedAt") else null,
+                if (j.has("series")) j.getLong("series") else null
             ).also {
+                require((it.series ?: 1) > 0)
                 require(it.remindersSent >= 0 && (it.lastReminderAt ?: 0) >= 0)
                 require((it.reservation == null) == (it.reservedAt == null) && (it.reservedAt ?: 0) >= 0)
             }
@@ -180,7 +186,9 @@ internal object MedicationDoses {
             }
             val next = ReminderSchedule.decode(record.details)?.let { schedule ->
                 schedule.next(record.created, nowMillis, MedicationReminderPolicy.WINDOW_MILLIS)?.let { at ->
-                    val fresh = record.copy(id = 0, created = at, status = RECORDED, details = schedule.fresh().encode())
+                    // The successor continues this dose's series (stable identity across recurring doses).
+                    val continued = schedule.fresh().copy(series = MedicationSeries.idOf(record.id, schedule.series))
+                    val fresh = record.copy(id = 0, created = at, status = RECORDED, details = continued.encode())
                     fresh.copy(id = dao.insert(fresh))
                 }
             }

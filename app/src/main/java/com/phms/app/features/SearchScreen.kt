@@ -24,7 +24,7 @@ enum class SearchCategory(val label: String) {
     APPOINTMENTS("Appointments"), LAST_VISIT("Last doctor appointment"), NEXT_VISIT("Next doctor appointment")
 }
 
-internal class SearchService(private val store: HealthStore, private val team: TeamSearchSource?) {
+internal class SearchService(private val store: HealthStore, private val team: TeamSearchSource?, private val medicationHistory: ((String) -> List<TakenDose>)? = null) {
     fun find(userId: String, query: String, category: SearchCategory): List<SearchResult>? {
         val records = when (category) {
             SearchCategory.DIET -> store.foods(userId).map {
@@ -40,7 +40,7 @@ internal class SearchService(private val store: HealthStore, private val team: T
                 SearchResult(note.title, description)
             }
             SearchCategory.VITALS -> team?.vitalSigns(userId) ?: return null
-            SearchCategory.MEDICINES -> team?.takenDoses(userId)?.sortedByDescending { it.takenAt }?.map {
+            SearchCategory.MEDICINES -> (medicationHistory?.invoke(userId) ?: team?.takenDoses(userId))?.sortedByDescending { it.takenAt }?.map {
                 SearchResult(it.medicine, "Taken ${it.takenAt.toLocalDate()} at ${it.takenAt.toLocalTime()}")
             } ?: return null
             SearchCategory.APPOINTMENTS, SearchCategory.LAST_VISIT, SearchCategory.NEXT_VISIT -> {

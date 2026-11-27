@@ -114,7 +114,7 @@ class MonitoringPersistenceTest {
             .addMigrations(*PhmsDatabase.MIGRATIONS).addCallback(PhmsDatabase.MEDICINE_TYPE_SEED).build()
         try {
             val raw = room.openHelper.writableDatabase
-            assertEquals(10, raw.version)
+            assertEquals(11, raw.version)
             assertEquals(1, room.userDao().findById(5)!!.failedLoginCount)
             val reading = room.vitalSignDao().getById(9, 5)!!
             assertEquals(-2208988800000L, reading.recordedAt)
@@ -130,7 +130,7 @@ class MonitoringPersistenceTest {
     @Test
     fun freshVersion10HasCascadingMonitoringTables() = runBlocking<Unit> {
         val raw = db.openHelper.writableDatabase
-        assertEquals(10, raw.version)
+        assertEquals(11, raw.version)
         fun fks(table: String) = raw.query("SELECT \"table\", on_delete FROM pragma_foreign_key_list('$table') ORDER BY \"table\"").use {
             buildList { while (it.moveToNext()) add(it.getString(0) to it.getString(1)) }
         }

@@ -56,7 +56,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Medication, Communication, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -241,6 +241,8 @@ class MainActivity : ComponentActivity() {
                                         notesAuthor = account?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty()
                                     }
                                     when (dashboardPage) {
+                                        DashboardPage.Medication -> MedicationScreen(PhmsDatabase.get(applicationContext), userId, currentSession) { dashboardPage = DashboardPage.Overview }
+                                        DashboardPage.Communication -> CommunicationScreen(PhmsDatabase.get(applicationContext), userId, currentSession) { dashboardPage = DashboardPage.Overview }
                                         DashboardPage.VitalSigns -> {
                                             // Bound to this login only; a new login (even to the same account) recreates it.
                                             val vitals = remember(userId) {
@@ -277,7 +279,12 @@ class MainActivity : ComponentActivity() {
                                             NotesScreen(healthStore, userId.toString(), notesAuthor, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Search -> {
-                                            val service = remember(userId) { SearchService(healthStore, null) }
+                                            val service = remember(userId) { SearchService(healthStore, null, medicationHistory = { owner ->
+                                                if (owner != userId.toString() || !currentSession()) emptyList() else
+                                                    PhmsDatabase.get(applicationContext).careDao().taken(userId).map { record ->
+                                                        com.phms.app.features.TakenDose(record.title, java.time.Instant.ofEpochMilli(record.status.substringAfterLast(" @ ").toLongOrNull() ?: record.created).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+                                                    }
+                                            }) }
                                             SearchScreen(service, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Doctors -> {
@@ -336,6 +343,8 @@ class MainActivity : ComponentActivity() {
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },
+                                            onMedication = { dashboardPage = DashboardPage.Medication },
+                                            onCommunication = { dashboardPage = DashboardPage.Communication },
                                             onAlerts = { dashboardPage = DashboardPage.Alerts },
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onDiet = { dashboardPage = DashboardPage.Diet },

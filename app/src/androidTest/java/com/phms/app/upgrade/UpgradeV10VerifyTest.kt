@@ -67,7 +67,7 @@ class UpgradeV10VerifyTest {
             db.rawQuery("PRAGMA foreign_key_check", null).use { assertEquals(0, it.count) }
             UpgradeFixture.snapshot(db, tables)
         }
-        assertEquals(10, after.getInt("userVersion")) // Proposed v10 (provisional).
+        assertEquals(11, after.getInt("userVersion")) // Proposed v10 (provisional).
         assertEquals(ExportedSchema.json(10).getString("identityHash"), after.getString("identityHash"))
         // Every row of all eleven v9 tables is unchanged (IDs, credential BLOBs, readings, limits, counters).
         assertEquals(before.getJSONObject("rows").toString(), after.getJSONObject("rows").toString())

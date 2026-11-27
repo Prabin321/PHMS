@@ -52,7 +52,7 @@ class UpgradeFixtureVerifyTest {
             db.rawQuery("PRAGMA foreign_key_check", null).use { assertEquals(0, it.count) }
             UpgradeFixture.snapshot(db)
         }
-        assertEquals(10, after.getInt("userVersion")) // Proposed v10 (provisional).
+        assertEquals(11, after.getInt("userVersion")) // Proposed v10 (provisional).
         assertEquals(ExportedSchema.json(10).getString("identityHash"), after.getString("identityHash"))
         // Every row (IDs, credential BLOBs, contacts, counters, lock times, relationships) is unchanged.
         assertEquals(before.getJSONObject("rows").toString(), after.getJSONObject("rows").toString())

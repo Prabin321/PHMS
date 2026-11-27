@@ -111,7 +111,7 @@ class MonitoringDeliveryQueueTest {
         assertEquals(1, count("SELECT COUNT(*) FROM alert_deliveries"))
         // Bob's owner-scoped query cannot reach it; processing takes the owner from the parent alert.
         assertTrue(db.monitoringDao().deliveriesForAlert(aliceAlert, bob).isEmpty())
-        val claimed = store().claimDue(now).claimed.single()
+        val claimed = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single()
         assertEquals(alice, claimed.ownerId)
         assertEquals(alice, claimed.token.delivery.event.userId)
     }
@@ -153,7 +153,7 @@ class MonitoringDeliveryQueueTest {
         val malformed = listOf(badUrgency, badType, badReadState, badKey)
         for (id in malformed) assertNull(store().record(id))
 
-        val batch = store().claimDue(now)
+        val batch = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION)
         assertEquals(listOf(valid), batch.claimed.map { it.deliveryId })
         assertEquals(4, batch.quarantined)
         for (id in malformed) {
@@ -169,7 +169,7 @@ class MonitoringDeliveryQueueTest {
         val bad = (1L..5L).map { seed(alice, it, now - 10_000 + it) } // Due first.
         val good = (6L..8L).map { seed(bob, it, now - 1_000 + it) }
         for (id in bad) raw.execSQL("UPDATE alert_deliveries SET attempts = 2 WHERE id = $id") // Attempts without a failure: malformed.
-        val batch = store().claimDue(now, limit = 10, pageSize = 5)
+        val batch = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, limit = 10, pageSize = 5)
         assertEquals(good, batch.claimed.map { it.deliveryId })
         assertEquals(5, batch.quarantined)
         assertTrue(bad.all { state(it) == MonitoringRowMapper.QUARANTINED })
@@ -180,12 +180,12 @@ class MonitoringDeliveryQueueTest {
     fun overBudgetRowsAreFinalizedAndValidRowsBehindThemAreClaimed() = runBlocking<Unit> {
         val spent = (1L..4L).map { seed(alice, it, now - 10_000 + it, DeliveryState.Pending(3, now - 10_000 + it, FailureCode.TIMEOUT)) }
         val fresh = seed(alice, 9, now - 1)
-        val batch = store().claimDue(now, limit = 1, pageSize = 2)
+        val batch = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, limit = 1, pageSize = 2)
         assertEquals(listOf(fresh), batch.claimed.map { it.deliveryId })
         assertEquals(4, batch.exhausted)
         for (id in spent) assertEquals(DeliveryState.Exhausted(3, now), store().record(id)!!.state)
-        assertEquals(0, store().claimDue(now + 29_999).scanned) // Nothing left in the queue except the in-flight lease ...
-        assertEquals(1, store().claimDue(now + 30_000).claimed.size) // ... which is recovered when it expires.
+        assertEquals(0, store().claimDue(now + 29_999, DeliveryChannel.LOCAL_NOTIFICATION).scanned) // Nothing left in the queue except the in-flight lease ...
+        assertEquals(1, store().claimDue(now + 30_000, DeliveryChannel.LOCAL_NOTIFICATION).claimed.size) // ... which is recovered when it expires.
     }
 
     @Test
@@ -193,12 +193,12 @@ class MonitoringDeliveryQueueTest {
         val held = seed(alice, 1, now - 100_000, DeliveryState.InFlight(3, now - 100_000, now + 5_000)) // Final attempt, lease live.
         val expired = seed(alice, 2, now - 100_000, DeliveryState.InFlight(3, now - 100_000, now - 1)) // Final attempt, lease gone.
         val retry = seed(alice, 3, now - 100_000, DeliveryState.InFlight(2, now - 100_000, now - 1)) // Budget left.
-        val batch = store().claimDue(now)
+        val batch = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION)
         assertEquals(1, batch.exhausted)
         assertEquals(DeliveryState.Exhausted(3, now), store().record(expired)!!.state)
         assertEquals(listOf(retry to 3), batch.claimed.map { it.deliveryId to it.token.generation })
         assertEquals(DeliveryState.InFlight(3, now - 100_000, now + 5_000), store().record(held)!!.state)
-        assertEquals(1, store().claimDue(now + 5_000).exhausted)
+        assertEquals(1, store().claimDue(now + 5_000, DeliveryChannel.LOCAL_NOTIFICATION).exhausted)
         assertEquals(DeliveryState.Exhausted(3, now + 5_000), store().record(held)!!.state)
     }
 
@@ -206,25 +206,25 @@ class MonitoringDeliveryQueueTest {
     fun claimsFollowDueTimeThenIdNotInsertionOrder() = runBlocking<Unit> {
         val ids = listOf(now - 1, now - 500, now - 500, now - 900).mapIndexed { i, due -> seed(if (i % 2 == 0) alice else bob, i + 1L, due) }
         val notYetDue = seed(alice, 9, now + 1)
-        val batch = store().claimDue(now, pageSize = 1)
+        val batch = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, pageSize = 1)
         assertEquals(listOf(ids[3], ids[1], ids[2], ids[0]), batch.claimed.map { it.deliveryId })
         assertEquals(DeliveryState.Pending(0, now + 1), store().record(notYetDue)!!.state)
         // An expired lease is queued by its expiry time, among pending rows.
         val a = seed(alice, 20, now + 2_000)
         val b = seed(bob, 21, now + 1_000, DeliveryState.InFlight(1, now, now + 1_500))
-        assertEquals(listOf(notYetDue, b, a), store().claimDue(now + 2_000).claimed.map { it.deliveryId })
+        assertEquals(listOf(notYetDue, b, a), store().claimDue(now + 2_000, DeliveryChannel.LOCAL_NOTIFICATION).claimed.map { it.deliveryId })
     }
 
     @Test
     fun scanningIsBoundedAndResumes() = runBlocking<Unit> {
         val bad = (1L..6L).map { seed(alice, it, now - it) }
         for (id in bad) raw.execSQL("UPDATE alert_deliveries SET claimedAt = 1 WHERE id = $id") // Stray column: malformed.
-        val first = store().claimDue(now, maxScan = 4, pageSize = 3)
+        val first = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, maxScan = 4, pageSize = 3)
         assertEquals(4, first.scanned)
         assertEquals(4, first.quarantined)
-        val second = store().claimDue(now, maxScan = 4, pageSize = 3)
+        val second = store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, maxScan = 4, pageSize = 3)
         assertEquals(2, second.scanned)
-        assertEquals(0, store().claimDue(now).scanned)
+        assertEquals(0, store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION).scanned)
     }
 
     @Test
@@ -232,7 +232,7 @@ class MonitoringDeliveryQueueTest {
         val owners = mutableMapOf<Long, Long>()
         repeat(24) { n -> val owner = if (n % 2 == 0) alice else bob; owners[seed(owner, n + 1L, now - n)] = owner }
         val start = CompletableDeferred<Unit>()
-        val runs = (1..4).map { async(Dispatchers.IO) { start.await(); store().claimDue(now, limit = 24, pageSize = 5) } }
+        val runs = (1..4).map { async(Dispatchers.IO) { start.await(); store().claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, limit = 24, pageSize = 5) } }
         start.complete(Unit)
         val claimed = runs.awaitAll().flatMap { it.claimed }
         assertEquals(claimed.size, claimed.map { it.deliveryId }.toSet().size) // No duplicate successful claims.
@@ -249,7 +249,7 @@ class MonitoringDeliveryQueueTest {
     fun aResultAfterLeaseExpiryIsAcceptedOnlyUntilAnotherAttemptIsClaimed() = runBlocking<Unit> {
         val store = store(leaseMillis = 30_000)
         val id = seed(alice, 1, now)
-        val claim = store.claimDue(now).claimed.single()
+        val claim = store.claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION).claimed.single()
         assertTrue(store.isLeaseCurrent(id, claim.token, now + 29_999))
         assertFalse(store.isLeaseCurrent(id, claim.token, now + 30_000)) // A worker must not start a send now.
         assertFalse(store.isLeaseCurrent(id, claim.token, now - 1)) // Nor before its own claim (clock rollback).
@@ -288,7 +288,7 @@ class MonitoringDeliveryQueueTest {
         assertEquals(DeliveryState.InFlight(1, now, Long.MAX_VALUE), forever.record(id)!!.state) // Saturated, and round-trips.
         assertTrue((forever.claim(id, Long.MAX_VALUE - 1) as AlertDeliveryStore.ClaimOutcome.NotClaimed).result is ClaimResult.AlreadyClaimed)
         assertThrows(IllegalArgumentException::class.java) { runBlocking { forever.claim(id, Long.MAX_VALUE) } }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { forever.claimDue(Long.MAX_VALUE) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { forever.claimDue(Long.MAX_VALUE, DeliveryChannel.LOCAL_NOTIFICATION) } }
 
         val nearMax = seed(alice, 2, now)
         val claim = store().claim(nearMax, Long.MAX_VALUE - 1) as AlertDeliveryStore.ClaimOutcome.Claimed
@@ -317,7 +317,7 @@ class MonitoringDeliveryQueueTest {
             val batch = (11L..30L).map { seed(owner, it, now - it, database = first) }
             val start = CompletableDeferred<Unit>()
             val scans = listOf(first, second, first, second).map { database ->
-                async(Dispatchers.IO) { start.await(); store(database = database).claimDue(now, limit = 20, pageSize = 4) }
+                async(Dispatchers.IO) { start.await(); store(database = database).claimDue(now, DeliveryChannel.LOCAL_NOTIFICATION, limit = 20, pageSize = 4) }
             }
             start.complete(Unit)
             val claimed = scans.awaitAll().flatMap { it.claimed }.map { it.deliveryId }

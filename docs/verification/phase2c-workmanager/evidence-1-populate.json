@@ -1,0 +1,5 @@
+{
+  "delivery": "IN_FLIGHT generation=1 leaseExpired=false",
+  "simulated": "a worker claimed attempt 1 with a 2 s lease and its process ended before posting",
+  "periodicWorkRegistered": true
+}

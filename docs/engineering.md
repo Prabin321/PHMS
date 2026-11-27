@@ -996,3 +996,140 @@ It never contains measured values, units, limits, medicine names, interaction de
 - **Mark:** medication ids, `dose_events` and the missed-dose operation for MON-002/003.
 - **Communication:** designees, the account-scoped designee query and `AlertSender`.
 - **Team:** approval for the WorkManager dependency and the notification permission.
+
+## Monitoring Phase 2C, owner-local notifications and background delivery (`feature/monitoring-notifications`, from `f0a23e4`)
+
+**Status.** MON-004 alerts are now also offered to their owner as a device notification, on a best-effort basis. **MON-004 remains incomplete:** its SRA post-condition also requires sending the alert to designees through Communication, which does not exist. MON-001 to MON-003 are not built. Room v10 is still **PROVISIONAL**. This phase changes neither the schema nor the migration (the `10.json` identity hash is unchanged). It adds DAO queries and three enum values stored in existing TEXT columns: `FailureCode.NOTIFICATIONS_BLOCKED`, `SkipCode.ALREADY_VIEWED` and `SkipCode.EXPIRED`.
+
+**Components (one queue, one database, no SessionManager).**
+- **`OwnerNotificationProcessor` (`data`)** drives the existing `AlertDeliveryStore`, so no second queue exists. Each run:
+  - applies the 24-hour expiry;
+  - processes up to 50 deliveries **one at a time**;
+  - cancels stale notifications.
+
+  It returns counts only.
+- **`MonitoringDeliveryWorker` (`CoroutineWorker`)** runs the processor. It takes **no input data**: nothing about an alert, owner or reading passes through WorkManager. It returns `success` (delivery retries use the queue's own backoff), or `retry` only when storage is unavailable.
+- **`MonitoringWork`** handles scheduling:
+  - **Periodic:** unique `phms-monitoring-delivery-periodic` (KEEP), every **15 minutes**, Android's minimum and often later (Doze, App Standby, battery saver). WorkManager keeps it across reboots. It recovers expired leases, retries due failures, resumes deliveries that waited while notifications were blocked, applies expiry, cleans up notifications, and catches any missed wake-up.
+  - **Wake-up:** unique one-time `phms-monitoring-delivery-wake` (KEEP), so duplicate requests coalesce into one pending run. A request that arrives while a run is in progress is dropped, and the periodic run covers it. Wake-ups are requested:
+    - by the Vital Signs post-commit handoff (only after the reading's transaction has committed; it ignores the event's contents);
+    - at app start;
+    - on every foreground resume when needed (see recovery below);
+    - after a seen or dismiss change has committed;
+    - after an account deletion.
+  - **Startup (`MonitoringWork.start`):** registers the periodic work, creates the channel and requests one wake-up, as independent steps. A notification-service error can never prevent periodic recovery from being registered.
+- **`AndroidOwnerNotifier` / `OwnerNotifier`:** the injectable Android boundary for availability, posting, listing active notifications and cancelling.
+
+**Channel restriction.** `AlertDeliveryStore.claimDue` requires a channel, and the DAO filters on it. Only `LOCAL_NOTIFICATION` rows are claimed, expired, posted or completed by this worker. `DESIGNEE_SMS`/`DESIGNEE_EMAIL` rows are never touched, and no SMS or e-mail code exists.
+
+**One delivery at a time (mid-run permission changes).**
+- **Re-check before every claim:** availability (permission, app setting, channel) is re-read before **every** claim, and only one delivery is claimed at a time. A run that finds notifications blocked claims nothing more, so no claimed batch can be stranded and no attempts are spent on deliveries that were never attempted.
+- **Release:** a claim that is not attempted is returned with `AlertDeliveryStore.release` (`DeliveryRules.release`), a compare-and-set on the claimed generation, so it can never undo another worker's claim. This covers notifications blocked during the lookup, a stopped worker, a cancelled coroutine (released under `NonCancellable`) and a lease that expired before posting. The release restores the previous attempt count. The previous failure code is not stored with an in-flight row, so a restored count above zero records `NOTIFICATIONS_BLOCKED`; this is a diagnostic approximation only.
+- **Blocked during the post itself:** if Android refuses inside the post call (`SecurityException`), that one attempt is recorded as `PENDING / NOTIFICATIONS_BLOCKED` with backoff, and the run stops.
+- **No busy loop:** while notifications are blocked, nothing is claimed. Runs happen only on wake-ups and the periodic schedule.
+
+**Pre-send validation.**
+- **Final lookup:** after the claim, the processor does one fresh lookup (`AlertDeliveryStore.current`: the delivery together with its parent alert). Then, synchronously and immediately before `NotificationManager.notify`, it checks that:
+  1. the coroutine is not cancelled and the worker is not stopped;
+  2. the delivery and its account still exist;
+  3. it is still the claimed generation, with an unexpired lease at a **newly sampled** clock value (`DeliveryRules.mayStartSend`);
+  4. the alert is still unread and not dismissed;
+  5. the alert is still under 24 hours old;
+  6. notifications are still available (permission, app setting, channel).
+- **Outcome when a check fails:** nothing is posted. The claim is released, or the delivery is finalized as `SKIPPED / ALREADY_VIEWED` or `SKIPPED / EXPIRED`.
+- **The unavoidable race:** the final database check and Android's notification side effect are not atomic. In the milliseconds between them the owner may view the alert, the account may be deleted, settings may change, or the lease may lapse. The next run's reconciliation then cancels such a notification, and a late result from a reclaimed attempt is rejected as `STALE_ATTEMPT`. Delivery is **at-least-once and best effort**: a post means "handed to Android", never "seen by the user", and a duplicate is possible (it replaces itself, see identity).
+
+**24-hour expiry (approved product rule).**
+- **Rule:** an owner-local notification is offered only for an alert **detected** less than 24 hours ago (`OwnerNotificationExpiry`, `MAX_AGE_MILLIS = 86 400 000`). Age is measured from `alerts.detectedAt` (save time), never from the reading's measurement time, so a historical reading saved now is still notified. **Exactly 24 hours old is expired.**
+- **Future detection times:** a detection time in the future (the clock moved back) counts as age 0, so it is never expired early. Under the Phase 2A rule, its delivery becomes due at that time.
+- **How expiry runs:** at the start of **every** run, before the availability check, so it also runs while notifications are blocked. Re-enabling notifications after several days therefore releases no backlog. Matching PENDING deliveries, and IN_FLIGHT deliveries with expired leases, are finalized as `SKIPPED / EXPIRED`:
+  - without an attempt (the attempt count is kept, and may be 0);
+  - with the alert kept and still visible in the app;
+  - with live leases and other channels untouched.
+
+  The same check runs again just before posting. The arithmetic cannot overflow (both times are non-negative epoch milliseconds).
+
+**Delivery semantics.**
+
+| Situation | Result |
+| --- | --- |
+| Posted to Android | `COMPLETED / POSTED_LOCALLY`: handed to Android, **not** proof the user saw it |
+| Blocked before claiming | Nothing claimed; stays `PENDING`; resumes on a later run once allowed |
+| Blocked, stopped, cancelled or lease lapsed after claiming but before posting | Released: back to `PENDING` with no attempt spent |
+| Blocked inside Android's post | `PENDING / NOTIFICATIONS_BLOCKED` with backoff (one attempt); run stops |
+| Temporary notification-service failure | `PENDING / TRANSIENT` with backoff; `EXHAUSTED` after the retry budget |
+| Owner already viewed the alert | `SKIPPED / ALREADY_VIEWED`; nothing posted |
+| Alert detected 24 hours ago or more | `SKIPPED / EXPIRED`, attempt count unchanged; alert kept |
+| Process death after claiming | `IN_FLIGHT` until the lease (5 min) expires, then reclaimed by a later run (that attempt counts as made) |
+| Late result after another worker reclaimed | Rejected as `STALE_ATTEMPT`; the newer attempt is untouched |
+| Malformed row | `QUARANTINED`; never posted |
+
+**Notification identity (lossless).**
+- **Tag and id:** each delivery has its own notification, with tag `phms-monitoring:{full delivery id}` and the fixed id `OwnerNotifications.NOTIFICATION_ID` (1).
+- **One identity everywhere:** the same identity is used for posting, listing (`activeDeliveryIds`), reconciliation and cancellation, and `deliveryIdOf` is the exact inverse of `tag`. Distinct deliveries, for example ids 1 and 2 147 483 648, can never collide.
+- **Consequences:**
+  - cancelling one never touches another (or another account's);
+  - the identity is stable across process restarts (it comes from the persisted row);
+  - a duplicate attempt replaces its own notification instead of stacking.
+- **Privacy:** the tag holds only the opaque delivery row id (never displayed): no owner, alert type or health data. Notifications are grouped and use `setOnlyAlertOnce`.
+
+**Notification permission, channel and recovery.**
+- **Channel:** `monitoring_alerts` ("PHMS alerts", default importance), created at app start and before every availability check. Android keeps the user's channel settings.
+- **Availability** is evaluated in this order: Android 13+ without `POST_NOTIFICATIONS` → `PERMISSION_DENIED`; app notifications off → `APP_NOTIFICATIONS_OFF`; channel importance NONE → `CHANNEL_BLOCKED`. Android 8 to 12 has no runtime permission.
+- **Request:** made only when the user taps "Turn on notifications" on the Alerts screen; PHMS never asks at startup. After a denial, which is remembered across restarts in a one-flag preference with no health data, PHMS only offers "Open notification settings" (app settings, or the channel's settings when it is blocked).
+- **Recovery:**
+  - `MainActivity.onResume` calls `MonitoringWork.resumeIfAllowed` on every foreground resume, including the return from Android's notification settings. If notifications are available and an owner delivery is waiting, or a PHMS notification is showing (cleanup), it requests one coalesced wake-up.
+  - It does not depend on the Alerts screen being composed or on observing a transition. The periodic run still recovers anything missed.
+
+**Notification cleanup and accounts.**
+- **Which notifications are cancelled:** each run cancels PHMS notifications whose delivery no longer exists (account deleted, cascading users → alerts → alert_deliveries) or whose alert the owner has seen or dismissed. It matches by full delivery id, so another account's notification is never cancelled.
+- **Seen or dismiss:** after one of these changes **commits**, the Alerts screen requests a coalesced wake-up, so the cancellation normally happens within seconds. Android scheduling may delay it; the periodic run is the fallback, and nothing is cancelled before the change commits.
+- **Deletion:** account deletion also requests a wake-up. Deliveries cannot be orphaned (foreign-key cascade).
+- **Ownership:** comes only from the parent alert, and a token for one delivery cannot complete another (`WRONG_DELIVERY`). Processing needs no login, because the deliveries were authorized when the owner saved the reading and the notification reveals nothing. Logout, re-login and account switching therefore do not affect it, and it never touches any session.
+
+**Privacy.**
+- **Text:** always the generic `MonitoringNotificationText` (title "PHMS", body "You have a new PHMS alert. Sign in to view it."), with `VISIBILITY_PRIVATE` and an identical public version. No readings, units, limits, vital or medicine names, contacts or user ids appear in the text, intent, tag, WorkManager data or `RunSummary`, and nothing is logged.
+- **Tap:** opens `MainActivity` exactly as the launcher does, through an immutable `PendingIntent` with no extras or data. The app shows sign-in, or the signed-in account's own dashboard. A tap never shows another account's alerts and never bypasses the session checks.
+
+**Best effort.** Android may delay or batch background work, and user or system settings may suppress notifications. PHMS guarantees neither delivery time nor visibility. The alert itself is always durable and visible in the app.
+
+**Tests.**
+- **JVM `OwnerNotificationRulesTest` (6):**
+  - availability by SDK and settings;
+  - lossless tag identity (1, Int.MAX_VALUE, Int.MAX_VALUE + 1, Long.MAX_VALUE, malformed tags);
+  - the 24-hour boundary (1 h, 23 h 59 min, exactly 24 h, over 24 h, future, overflow);
+  - release and expire transitions;
+  - the new codes.
+- **`OwnerNotificationProcessorTest` (26, real Room, deterministic notifier):**
+  - **Posting:** posting with no session; the post-commit handoff.
+  - **Mid-run blocking:** notifications **blocked after the first of five posts**, where the remaining four stay `PENDING(0)` with an unchanged row version and are later posted as attempt 1; blocked before claiming, during the lookup (released), and inside the post.
+  - **Pre-send checks:** cancellation, stop, seen, lease expiry and account deletion during the suspended claim-to-post window; deletion while posting; a late result after reclaim.
+  - **Retries and recovery:** backoff and exhaustion; process death after posting (same identity, no stacking); two competing workers; quarantine.
+  - **Identity:** ids 1 and Int.MAX_VALUE + 1 for two owners, with restart simulation and deletion.
+  - **Accounts and privacy:** SMS rows untouched; another account's login irrelevant; cross-account token rejected; already-viewed skip and cleanup; deletion cleanup; summary privacy.
+  - **Expiry:** 1 h, 23 h 59 min, exactly 24 h, over 24 h, a historical measurement saved recently, a future detection, many stale with one fresh, restored after three days, expiry while blocked with attempts kept and e-mail untouched, and expiry during the lookup.
+- **`OwnerNotifierAndroidTest` (8):**
+  - a real post (generic content, private visibility, immutable intent, tag), then cancellation;
+  - real ids 1 and Int.MAX_VALUE + 1 as distinct notifications across a simulated restart;
+  - denied, disabled and blocked settings never posting;
+  - the resume-recovery decision;
+  - **`MainActivity` registering periodic work and requesting recovery again on a later resume;**
+  - WorkManager executing the production one-time request, and the periodic request via `TestDriver`;
+  - worker `success` and `retry`;
+  - the tap opening only sign-in.
+- **`NotificationTapSessionTest`:** a tap while another account is signed in never shows the owner's alert.
+- **`AlertNotificationCardTest`:** each card state.
+- **Real lifecycle (`docs/verification/phase2c-workmanager/`):** on the emulator, with the real WorkManager and NotificationManager:
+  - a claim held by a dead process is not spent while permission is denied;
+  - after permission is granted and the warm app is resumed, it is recovered as generation 2 and posted once;
+  - periodic work stays registered at 15 minutes;
+  - account deletion cancels the real notification.
+
+  Android 8 to 12 was not verified on a device; only API 37 images are available here.
+
+**Remaining for MON-004 and team decisions.**
+- **Communication:** designee delivery, `AlertSender`, emergency contacts and the account-scoped designee query.
+- **Prabin and Mark:** the final migration number.
+- **Team:**
+  - whether a tap should open Alerts directly after sign-in;
+  - whether one notification per delivery (current) should become one per account or per run.

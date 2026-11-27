@@ -12,14 +12,16 @@ import kotlinx.coroutines.CancellationException
 /**
  * Post-commit notice that a reading entered the out-of-limit state (VIT-004). The MON-004 alert
  * itself is already durable: it is recorded inside the reading's transaction
- * ([com.phms.app.monitoring.Mon004Recording], proposed Room v10). This callback is only an
- * optional wake-up for a future delivery worker; losing it never loses an alert. It must not throw.
+ * ([com.phms.app.monitoring.Mon004Recording], proposed Room v10). This callback runs only after
+ * that transaction has committed and is only a wake-up for the delivery worker
+ * (`MonitoringWork.wakeUpHandoff`); losing it never loses an alert, because periodic work recovers.
+ * It must not throw and must not pass the event's contents anywhere.
  */
 internal fun interface VitalAlertHandoff {
     fun onOutOfLimit(event: VitalOutOfLimitEvent)
 
     companion object {
-        /** No delivery worker exists yet (WorkManager is not added); pending deliveries wait in the database. */
+        /** No wake-up (tests, previews): pending deliveries wait in the database for the periodic run. */
         val NoDeliveryWorker = VitalAlertHandoff { }
     }
 }

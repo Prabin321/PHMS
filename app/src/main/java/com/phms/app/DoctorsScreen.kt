@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -105,10 +104,8 @@ internal fun DoctorsScreen(repository: DoctorRepository, onExit: () -> Unit) {
             DoctorsTab.entries.forEach { tab ->
                 Tab(
                     selected = selectedTab == tab,
-                    colors = TabDefaults.tabColors(
-                        selectedContentColor = MaterialTheme.colorScheme.primary,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = { selectTab(tab) },
                     enabled = !saving,
                     text = { Text(tab.label, textAlign = TextAlign.Center) }

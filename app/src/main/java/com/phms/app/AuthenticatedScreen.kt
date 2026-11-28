@@ -69,7 +69,7 @@ internal fun AuthenticatedScreen(
     onDiet: () -> Unit,
     onNotes: () -> Unit,
     onSearch: () -> Unit,
-    onAppointments: () -> Unit,
+    onAppointments: () -> Unit = {},
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
     onExportData: () -> Unit,

@@ -53,7 +53,7 @@ class DoctorContactValidationTest {
             .performClick()
         compose.onNode(hasSetTextAction() and hasText("Search name or dialing code"))
             .performTextInput(us.name)
-        compose.onNode(hasText(us.name) and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(hasText(us.name) and hasAnyAncestor(isDialog()) and isButton).performClick()
 
         phone.performScrollTo().performTextInput("2025550101")
         optionalEmail.assertExists()
@@ -110,6 +110,7 @@ class DoctorContactValidationTest {
     }
 
     private val isTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+    private val isButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
 
     private fun openAddDoctor() {
         compose.onNode(hasText("Add Doctor") and isTab).performClick()

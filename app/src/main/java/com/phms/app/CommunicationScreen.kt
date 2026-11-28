@@ -2,6 +2,8 @@ package com.phms.app
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.material3.AlertDialog
+import com.phms.app.data.StoredDesignee
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,11 +61,13 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
     val replies = remember(repository) { repository.newDisplay(emptyList<CareRecord>()) }
     val outgoing = remember(repository) { repository.newDisplay(emptyList<CareRecord>()) }
     val alerts = remember(repository) { repository.newDisplay(emptyList<AlertRecord>()) }
+    val contacts = remember(repository) { repository.newDisplay(emptyList<StoredDesignee>()) }
+    LaunchedEffect(contacts) { contacts.collectFrom(repository.observeEmergencyContacts()) }
     LaunchedEffect(doctors) { doctors.collectFrom(repository.observeDoctors()) }
     LaunchedEffect(replies) { replies.collectFrom(repository.observeReplies()) }
     LaunchedEffect(outgoing) { outgoing.collectFrom(repository.observeOutgoing()) }
     LaunchedEffect(alerts) { alerts.collectFrom(repository.observeAlerts()) }
-    listOf(doctors.state, replies.state, outgoing.state, alerts.state).forEach { it.collectAsState(initial = null).value } // Recompose only.
+    listOf(doctors.state, replies.state, outgoing.state, alerts.state, contacts.state).forEach { it.collectAsState(initial = null).value } // Recompose only.
 
     if (!repository.isSessionCurrent()) {
         Column(
@@ -84,6 +88,7 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf("") }
+    var openedReply by remember(repository) { mutableStateOf<CareRecord?>(null) }
 
     fun record(write: suspend () -> Unit, done: String) {
         scope.launch {
@@ -127,6 +132,20 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
         }
     }
 
+    fun contactAction(contact: StoredDesignee, sms: Boolean) {
+        scope.launch {
+            try {
+                val current = repository.currentEmergencyContact(contact.id, contact.revision)
+                val phone = current?.phoneE164
+                if (current == null || phone == null) { feedback = "Contact changed. Please retry."; return@launch }
+                if (sms) launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone)))
+                    .putExtra("sms_body", body), "Text to ${current.name}")
+                else launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone))))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { feedback = "Could not open contact. Please retry." }
+        }
+    }
+
     val validEmail = { email: String -> android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -158,6 +177,19 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
             }
             TextButton(onClick = { record({ repository.recordReply(doctor.name + ": " + subject, body) }, "Reply recorded") }, enabled = body.isNotBlank()) { Text("Record reply manually") }
         } } }
+        Text("Emergency contacts", style = MaterialTheme.typography.titleLarge)
+        val shownContacts = contacts.displayed()
+        if (shownContacts.isEmpty()) Text("No active emergency contacts. Add one from the dashboard.")
+        shownContacts.forEach { contact -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
+            Text(contact.name, style = MaterialTheme.typography.titleMedium)
+            contact.phoneE164?.let { phone ->
+                Text(phone)
+                Row {
+                    TextButton(onClick = { contactAction(contact, true) }, enabled = body.isNotBlank()) { Text("Text message") }
+                    TextButton(onClick = { contactAction(contact, false) }) { Text("Call") }
+                }
+            }
+        } } }
         if (feedback.isNotBlank()) Text(feedback)
         Text("Monitoring alert forwarding", style = MaterialTheme.typography.titleLarge)
         Text(ALERT_FORWARDING_NOTE)
@@ -181,9 +213,21 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
         outgoing.displayed().forEach { Text(it.title); Text(it.details); Text(it.status); HorizontalDivider() }
         Text("Recorded replies", style = MaterialTheme.typography.titleLarge)
         replies.displayed().forEach { reply ->
-            Text(reply.title); Text(reply.details); Text(reply.status)
-            if (reply.status != "Read") TextButton(onClick = { record({ repository.markReplyRead(reply.id) }, "") }) { Text("Mark read") }
+            Text(reply.title); Text(reply.status)
+            TextButton(onClick = {
+                scope.launch {
+                    try {
+                        if (repository.markReplyRead(reply.id) && repository.isSessionCurrent()) openedReply = reply
+                        else feedback = "Reply unavailable."
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { feedback = "Could not open reply." }
+                }
+            }) { Text("Open reply") }
             HorizontalDivider()
         }
+    }
+    openedReply?.let { reply ->
+        AlertDialog(onDismissRequest = { openedReply = null }, title = { Text(reply.title) },
+            text = { Text(reply.details) }, confirmButton = { TextButton(onClick = { openedReply = null }) { Text("Close") } })
     }
 }

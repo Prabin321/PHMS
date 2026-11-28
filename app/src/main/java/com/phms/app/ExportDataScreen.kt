@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.phms.app.data.PhmsDatabase
 import androidx.room.withTransaction
+import androidx.sqlite.db.SimpleSQLiteQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +64,40 @@ internal object SafeExport {
         val plans = healthDao.plans(userId)
         val weights = healthDao.weights(userId)
         val notes = healthDao.notes(userId)
+        // Export all account-owned health, medication, alert and communication records,
+        // not just the original Diet/Notes subset. Table names are fixed (never user input).
+        // Alert delivery rows have no owner column; filter through their parent alert.
+        val extraTables = listOf(
+            Triple("vital_signs", "vital_sign", "SELECT * FROM vital_signs WHERE userId = ?"),
+            Triple("vital_limits", "vital_limit", "SELECT * FROM vital_limits WHERE userId = ?"),
+            Triple("care_records", "care_record", "SELECT * FROM care_records WHERE userId = ?"),
+            Triple("alerts", "monitoring_alert", "SELECT * FROM alerts WHERE userId = ?"),
+            Triple("alert_deliveries", "alert_delivery",
+                "SELECT d.* FROM alert_deliveries d JOIN alerts a ON a.id = d.alertId WHERE a.userId = ?")
+        )
+        val expandedRows = buildList {
+            extraTables.forEach { (_, recordKind, sql) ->
+                db.openHelper.readableDatabase.query(SimpleSQLiteQuery(sql, arrayOf<Any>(userId))).use { cursor ->
+                    val columns = cursor.columnNames
+                    val idColumn = cursor.getColumnIndex("id")
+                    while (cursor.moveToNext()) {
+                        val recordId = if (idColumn >= 0) cursor.getLong(idColumn).toString() else ""
+                        for (i in columns.indices) {
+                            val field = columns[i]
+                            if (field == "userId") continue
+                            val value = when (cursor.getType(i)) {
+                                android.database.Cursor.FIELD_TYPE_NULL -> ""
+                                android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(i).toString()
+                                android.database.Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(i).toString()
+                                android.database.Cursor.FIELD_TYPE_STRING -> cursor.getString(i).orEmpty()
+                                else -> "[binary data omitted]"
+                            }
+                            add(ExportRow(recordKind, recordId, field, value))
+                        }
+                    }
+                }
+            }
+        }
         buildList {
             add(ExportRow("account", userId.toString(), "first_name", user.firstName))
             add(ExportRow("account", userId.toString(), "last_name", user.lastName))
@@ -97,6 +132,7 @@ internal object SafeExport {
             weights.forEach { weight ->
                 add(ExportRow("weight", weight.day, "kilograms", weight.kilograms.toString()))
             }
+            addAll(expandedRows)
             notes.forEach { note ->
                 val id = note.id.toString()
                 add(ExportRow("note", id, "type", note.type))

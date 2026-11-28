@@ -16,6 +16,7 @@ import com.phms.app.phmsContentPanel
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,7 @@ internal fun Field(label: String, value: String, multiline: Boolean = false, cha
 internal fun <T> Choice(label: String, selected: T, options: List<T>, display: (T) -> String, select: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column {
-        Text(label)
+        Text(label, style = MaterialTheme.typography.labelLarge)
         OutlinedButton(onClick = { open = true }) { Text(display(selected)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->

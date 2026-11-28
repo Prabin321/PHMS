@@ -29,3 +29,28 @@
 - https://developer.android.com/identity/authorization
 - https://developers.google.com/workspace/drive/api/guides/appdata
 - https://developers.google.com/workspace/drive/api/guides/manage-uploads
+
+
+## Proposed Room-v11 snapshot v3 on fix/pr8-complete-backup-coverage (unverified)
+
+The integration review revealed that the prior snapshot format (v2) covered only v8 records.
+The v3 snapshot now includes the complete current Room v11 owner-owned storage:
+Doctors, owned Medicine Types, Foods, Daily Plans, Weights, Notes and Note Details,
+Vital Signs, Vital Limits, Monitoring Alerts, Alert Deliveries (through owner alerts),
+and Care Records (Medication schedules/dose history, Communication, Emergency Contacts).
+Account credentials and other accounts are excluded.
+
+Restore parses and validates the expanded owner-scoped data before deleting existing rows;
+the expanded records and legacy records are replaced in the same Room transaction.
+Rollback on constraint, parse, or session failure is required. The encrypted envelope itself
+still uses the same Android Keystore AES-GCM codec.
+
+**Backwards compatibility:** An old incomplete snapshot (v2) is deliberately not restorable
+by the new v3 decoder. Accepting v2 as a full restore would erase v9-v11 records.
+Implement a separately reviewed selective/legacy restore flow before offering migration of
+historical v2 backups. Do not suggest the legacy encrypted backups were deleted or corrupted.
+
+**Important operational caveat:** A restored Monitoring delivery may be pending, in-flight,
+or complete relative to the capture time; future reminder/work scheduling, lease handling,
+and idempotency must be reviewed and tested before restoring this data on a real account.
+For now, use disposable accounts and do not claim verified end-to-end restore.

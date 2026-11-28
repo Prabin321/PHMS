@@ -68,7 +68,13 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
             if (matches.isEmpty() && !task.busy) Text(if (keyword.isEmpty()) (if (appointmentsOnly) "No appointments saved." else "No notes saved.") else "No results found")
             matches.forEach { note ->
                 Text(note.title)
-                Text("${note.type.label} · Priority ${note.priority} · #${note.id}")
+                if (appointmentsOnly) {
+                    val date = note.fields["Appointment date (YYYY-MM-DD)"].orEmpty()
+                    Text("Visit date: $date", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                    Text(if (runCatching { LocalDate.parse(date) }.getOrNull()?.isBefore(LocalDate.now()) == true) "Past visit" else "Upcoming or today")
+                } else {
+                    Text("${note.type.label} · Priority ${note.priority} · #${note.id}")
+                }
                 Text("Saved by ${note.author} · ${note.day}")
                 if (note.message.isNotBlank()) Text(note.message)
                 if (note.favorite) Text("Favorite recipe")

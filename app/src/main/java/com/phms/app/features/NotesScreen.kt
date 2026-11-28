@@ -248,6 +248,10 @@ private fun NoteEditor(
     }
     if (type == NoteType.RECIPE) {
         androidx.compose.material3.FilterChip(
+            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                selectedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+            ),
             selected = favorite, onClick = { favorite = !favorite }, label = { Text("Favorite") }
         )
     }

@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 // Logged-in landing page. Future teammate modules have disabled menu entries until integrated.
 @Composable
 internal fun AuthenticatedScreen(
+    userName: String,
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
     onVitalSigns: () -> Unit,
@@ -269,7 +270,8 @@ internal fun AuthenticatedScreen(
                                 style = MaterialTheme.typography.labelLarge
                             )
                             Text(
-                                "Welcome to PHMS",
+                                userName.trim().takeIf { it.isNotEmpty() }?.let { "Welcome Back, $it" }
+                                    ?: "Welcome Back to PHMS",
                                 color = Color.White,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold

@@ -399,6 +399,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         DashboardPage.Overview -> AuthenticatedScreen(
+                                            userName = notesAuthor.substringBefore(' ').trim(),
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },

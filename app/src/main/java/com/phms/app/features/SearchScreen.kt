@@ -78,7 +78,14 @@ internal class SearchService(
                 SearchResult(it.medicine, "Taken ${it.takenAt.toLocalDate()} at ${it.takenAt.toLocalTime()}")
             } ?: return null
             SearchCategory.APPOINTMENTS, SearchCategory.LAST_VISIT, SearchCategory.NEXT_VISIT -> {
-                val visits = team?.appointments(userId) ?: return null
+                val visits = team?.appointments(userId) ?: store.notes(userId)
+                    .filter { it.type == NoteType.APPOINTMENT }
+                    .mapNotNull { note ->
+                        val date = runCatching {
+                            LocalDate.parse(note.fields["Appointment date (YYYY-MM-DD)"].orEmpty())
+                        }.getOrNull() ?: return@mapNotNull null
+                        DoctorVisit(note.title, date)
+                    }
                 val today = LocalDate.now()
                 val relevant = when (category) {
                     SearchCategory.LAST_VISIT -> listOfNotNull(visits.filter { it.date < today }.maxByOrNull { it.date })

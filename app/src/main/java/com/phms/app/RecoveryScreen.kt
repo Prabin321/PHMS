@@ -98,7 +98,7 @@ internal fun RecoveryScreen(model: RecoveryViewModel, onExit: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Reset password", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Reset password")
         if (stage != RecoveryStage.Complete) RequiredFieldsNote()
         if (submitted && hasMissingFields) RequiredFieldsError()
 

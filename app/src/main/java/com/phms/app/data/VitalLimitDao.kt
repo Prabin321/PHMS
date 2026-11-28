@@ -27,6 +27,12 @@ internal interface VitalLimitDao {
     @Query("SELECT * FROM vital_limits WHERE userId = :userId ORDER BY type")
     fun observeForUser(userId: Long): Flow<List<VitalLimitEntity>>
 
+    @Query("SELECT * FROM vital_limits WHERE userId = :userId ORDER BY type")
+    suspend fun limitsForBackup(userId: Long): List<VitalLimitEntity>
+
+    @Query("DELETE FROM vital_limits WHERE userId = :userId")
+    suspend fun deleteForRestore(userId: Long)
+
     /** VIT-004 / MON-004: limits for checking one reading. Null if none are set. */
     @Query("SELECT * FROM vital_limits WHERE userId = :userId AND type = :type")
     suspend fun getForUserAndType(userId: Long, type: String): VitalLimitEntity?

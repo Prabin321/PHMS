@@ -136,6 +136,9 @@ internal interface HealthRecordsDao {
     @Query("DELETE FROM notes WHERE userId = :owner")
     fun deleteOwnedNotes(owner: Long)
 
+    @Query("DELETE FROM notes WHERE userId = :owner AND type IN ('GENERAL', 'RECIPE', 'DIET', 'ARTICLE')")
+    fun deleteLegacyBackupNotes(owner: Long)
+
     @Query("DELETE FROM food WHERE userId = :owner")
     fun deleteOwnedFood(owner: Long)
 

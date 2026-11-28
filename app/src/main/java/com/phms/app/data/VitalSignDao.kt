@@ -28,6 +28,12 @@ internal interface VitalSignDao {
     @Query("SELECT * FROM vital_signs WHERE userId = :userId ORDER BY recordedAt DESC, id DESC")
     fun observeForUser(userId: Long): Flow<List<VitalSignEntity>>
 
+    @Query("SELECT * FROM vital_signs WHERE userId = :userId ORDER BY id")
+    suspend fun readingsForBackup(userId: Long): List<VitalSignEntity>
+
+    @Query("DELETE FROM vital_signs WHERE userId = :userId")
+    suspend fun deleteForRestore(userId: Long)
+
     /** The user's readings of one type, newest first. */
     @Query(
         "SELECT * FROM vital_signs WHERE userId = :userId AND type = :type " +

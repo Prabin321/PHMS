@@ -1,13 +1,18 @@
 package com.phms.app
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.Modifier
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.phms.app.backup.BackupAccountMismatch
+import com.phms.app.backup.UnreadableMedicationBackup
 import java.io.IOException
 import java.security.InvalidKeyException
 import javax.crypto.AEADBadTagException
@@ -32,7 +37,7 @@ class CloudBackupErrorMessageTest {
         val drive = IOException("Drive refused Bearer $token")
         val unexpected = IllegalStateException("Unexpected error: $record")
         compose.setContent {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.RESTORE, malformed, true))
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.DECRYPT, tampered, true))
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.DECRYPT, wrongAccount, true))
@@ -41,13 +46,15 @@ class CloudBackupErrorMessageTest {
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.DRIVE, drive, true))
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.DRIVE, drive, false))
                 CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.LOCAL, unexpected, true))
+                val medication = UnreadableMedicationBackup().apply { initCause(JSONException(record)) }
+                CloudBackupErrorMessage(cloudBackupFailure(CloudBackupStep.LOCAL, medication, true))
             }
         }
         for (failure in CloudBackupFailure.entries) {
             if (failure == CloudBackupFailure.UNREADABLE) {
                 compose.onAllNodesWithText(failure.text).assertCountEquals(2)
             } else {
-                compose.onNodeWithText(failure.text).assertIsDisplayed()
+                compose.onNodeWithText(failure.text).performScrollTo().assertIsDisplayed()
             }
         }
         for (secret in listOf(record, token, identifier, wrongAccount.message!!, "JSONException", "AEADBadTagException")) {

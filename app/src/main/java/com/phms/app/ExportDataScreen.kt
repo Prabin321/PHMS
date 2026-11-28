@@ -12,7 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -206,6 +210,8 @@ internal fun ExportDataScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var desiredFormat by remember { mutableStateOf("csv") }
     var savedFile by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+    var previewRows by remember { mutableStateOf<List<ExportRow>>(emptyList()) }
+    var showingPreview by remember { mutableStateOf(false) }
 
     fun save(uri: Uri?) {
         if (uri == null) {
@@ -217,11 +223,12 @@ internal fun ExportDataScreen(
             return
         }
         savedFile = null
+        previewRows = emptyList()
         val exportFormat = desiredFormat
         working = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val exported = withContext(Dispatchers.IO) {
                     val rows = SafeExport.snapshot(PhmsDatabase.get(context), userId)
                     if (!isStillSignedIn()) error("Session changed")
                     if (exportFormat == "csv") {
@@ -231,7 +238,9 @@ internal fun ExportDataScreen(
                     } else {
                         SafeExport.pdf(context, uri, rows)
                     }
+                    rows
                 }
+                previewRows = exported
                 savedFile = uri to exportFormat
                 message = "Export saved successfully."
             } catch (cancelled: CancellationException) {
@@ -252,9 +261,10 @@ internal fun ExportDataScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Export Data", style = MaterialTheme.typography.headlineMedium)
+        Text("Files are saved through Android. Opening CSV or PDF files in another app requires a compatible viewer; use Preview or Share if no viewer is installed.", style = MaterialTheme.typography.bodySmall)
         Text(
             "Export includes account contact information, doctors, medicine types, Diet, Weight, and Notes. " +
-                "Missing teammate modules are not included. Credentials, hashes, security answers, and keys are excluded."
+                "Credentials, password hashes, security answers, and encryption keys are excluded."
         )
         Button(
             enabled = !working, modifier = Modifier.fillMaxWidth(),
@@ -265,7 +275,29 @@ internal fun ExportDataScreen(
             onClick = { desiredFormat = "pdf"; pdfLauncher.launch("phms-export.pdf") }
         ) { Text("Save PDF") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (showingPreview && isStillSignedIn()) {
+            AlertDialog(
+                onDismissRequest = { showingPreview = false },
+                title = { Text("Export data preview") },
+                text = {
+                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("This previews the data used to create your saved CSV/PDF file.")
+                        previewRows.take(150).forEach { row ->
+                            Text("${row.kind} #${row.id} · ${row.field}: ${row.value}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (previewRows.size > 150) Text("Showing 150 of ${previewRows.size} fields. The saved export includes all fields.")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showingPreview = false }) { Text("Close") } }
+            )
+        }
         savedFile?.let { (uri, format) ->
+            Button(
+                enabled = !working && isStillSignedIn(), modifier = Modifier.fillMaxWidth(),
+                onClick = { showingPreview = true }
+            ) { Text("Preview exported data in PHMS") }
             Button(
                 enabled = !working && isStillSignedIn(),
                 modifier = Modifier.fillMaxWidth(),

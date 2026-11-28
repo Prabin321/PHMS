@@ -1,10 +1,6 @@
 package com.phms.app
 
-import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,31 +19,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
 import com.phms.app.backup.BackupAccountMismatch
-import com.phms.app.backup.DriveBackupTransport
-import com.phms.app.backup.EncryptedBackupCodec
-import com.phms.app.backup.MaintenanceBackupStore
 import com.phms.app.backup.RemoteBackup
 import com.phms.app.backup.UnreadableMedicationBackup
-import com.phms.app.data.PhmsDatabase
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import javax.crypto.AEADBadTagException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONException
 
 internal enum class CloudBackupStep { LOCAL, ENCRYPT, DECRYPT, RESTORE, DRIVE }
@@ -103,161 +86,19 @@ private fun backupLabel(index: Int, item: RemoteBackup): String {
 @Composable
 internal fun CloudBackupScreen(
     userId: Long,
-    stillSignedIn: () -> Boolean,
+    state: CloudBackupState,
+    request: (BackupAction, RemoteBackup?) -> Unit,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
-    val authorization = remember(context) { Identity.getAuthorizationClient(context) }
-    val coroutine = rememberCoroutineScope()
-    val database = remember(context) { PhmsDatabase.get(context) }
-    val codec = remember { EncryptedBackupCodec() }
-    val snapshot = remember(database) { MaintenanceBackupStore(database) }
-    var busy by remember { mutableStateOf(false) }
-    var action by remember { mutableStateOf("list") }
-    var message by remember { mutableStateOf("") }
-    var failure by remember { mutableStateOf<CloudBackupFailure?>(null) }
-    var remote by remember { mutableStateOf<List<RemoteBackup>>(emptyList()) }
+    val persistedBackupTime = remember(context, userId) { verifiedBackupTime(context, userId) }
+    val lastBackupTime = maxOf(state.lastVerifiedAt, persistedBackupTime)
+    val (busy, message, failure, remote) = state
     var selected by remember { mutableStateOf<RemoteBackup?>(null) }
-    var confirming by remember { mutableStateOf(false) }
-    var lastAction by remember { mutableStateOf<String?>(null) }
-    var lastBackupTime by remember(userId) {
-        mutableStateOf(
-            context.getSharedPreferences("phms-backup-state", 0)
-                .getLong("last-$userId", 0L)
-        )
-    }
 
-    fun perform(grant: AuthorizationResult) {
-        val token = grant.accessToken
-        if (token.isNullOrBlank()) {
-            busy = false
-            failure = CloudBackupFailure.DRIVE
-            return
-        }
-        val requested = action
-        lastAction = requested
-        coroutine.launch {
-            var step = CloudBackupStep.LOCAL
-            try {
-                check(stillSignedIn()) { "Your PHMS session has ended." }
-                val drive = DriveBackupTransport(token)
-                when (requested) {
-                    "backup" -> {
-                        val bytes = withContext(Dispatchers.IO) {
-                            val plaintext = snapshot.capture(userId, stillSignedIn)
-                            step = CloudBackupStep.ENCRYPT
-                            codec.encrypt(userId, plaintext)
-                        }
-                        check(stillSignedIn()) { "Session changed before upload." }
-                        val name = "phms-$userId-${System.currentTimeMillis()}.phmsbak"
-                        step = CloudBackupStep.DRIVE
-                        drive.uploadVerified(name, bytes)
-                        step = CloudBackupStep.LOCAL
-                        check(stillSignedIn()) { "Session changed after upload." }
-                        val completedAt = System.currentTimeMillis()
-                        context.getSharedPreferences("phms-backup-state", 0).edit()
-                            .putLong("last-$userId", completedAt).apply()
-                        lastBackupTime = completedAt
-                        message = "Encrypted backup uploaded and independently verified in Google Drive."
-                        step = CloudBackupStep.DRIVE
-                        remote = drive.list(userId)
-                    }
-                    "restore" -> {
-                        val chosen = selected ?: error("No backup selected")
-                        // Select only from this session's Drive list.
-                        check(remote.any { it.fileId == chosen.fileId }) { "Backup selection expired" }
-                        step = CloudBackupStep.DRIVE
-                        val ciphertext = drive.download(chosen.fileId)
-                        check(stillSignedIn()) { "Session changed before restore." }
-                        withContext(Dispatchers.IO) {
-                            step = CloudBackupStep.DECRYPT
-                            val decrypted = codec.decrypt(userId, ciphertext)
-                            step = CloudBackupStep.RESTORE
-                            val removedDoses = snapshot.restore(userId, decrypted, stillSignedIn)
-                            if (removedDoses.isNotEmpty()) {
-                                // The transaction has committed. Only cancel old notification tags.
-                                try {
-                                    val notifier = MedicationReminders.notifier(context)
-                                    removedDoses.forEach(notifier::cancel)
-                                } catch (_: RuntimeException) {
-                                    // Restore is committed; ordinary reconciliation can retry cleanup.
-                                }
-                            }
-                        }
-                        message = "Backup restored successfully. Current PHMS records were replaced."
-                        selected = null
-                    }
-                    else -> {
-                        step = CloudBackupStep.DRIVE
-                        remote = drive.list(userId)
-                        message = if (remote.isEmpty()) "No backups found in Google Drive."
-                            else "Found ${remote.size} encrypted backup(s)."
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                failure = cloudBackupFailure(step, e, stillSignedIn())
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    val grantLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
-            busy = false
-            message = "Google authorization canceled. No records changed."
-        } else {
-            try {
-                perform(authorization.getAuthorizationResultFromIntent(result.data))
-            } catch (_: Exception) {
-                busy = false
-                failure = CloudBackupFailure.DRIVE
-            }
-        }
-    }
-
-    fun request(which: String) {
-        if (busy) return
-        if (!stillSignedIn()) {
-            failure = CloudBackupFailure.SESSION
-            return
-        }
-        action = which
-        lastAction = which
-        busy = true
-        message = ""
-        failure = null
-        val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.appdata")))
-            .build()
-        authorization.authorize(request)
-            .addOnSuccessListener { result ->
-                try {
-                    if (result.hasResolution()) {
-                        val pending = result.pendingIntent ?: error("No consent intent available")
-                        grantLauncher.launch(
-                            IntentSenderRequest.Builder(pending.intentSender).build()
-                        )
-                    } else perform(result)
-                } catch (_: Exception) {
-                    busy = false
-                    failure = CloudBackupFailure.DRIVE
-                }
-            }
-            .addOnFailureListener {
-                busy = false
-                failure = CloudBackupFailure.DRIVE
-            }
-    }
-
-    if (confirming && selected != null) {
-        val target = selected!!
+    selected?.takeIf { it in remote }?.let { target ->
         AlertDialog(
-            onDismissRequest = { confirming = false },
+            onDismissRequest = { selected = null },
             title = { Text("Replace your records?") },
             text = {
                 Text(
@@ -268,12 +109,12 @@ internal fun CloudBackupScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirming = false; request("restore") }) {
+                TextButton(onClick = { selected = null; request(BackupAction.RESTORE, target) }) {
                     Text("Confirm restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+                TextButton(onClick = { selected = null }) { Text("Cancel") }
             }
         )
     }
@@ -299,11 +140,11 @@ internal fun CloudBackupScreen(
 
         Button(
             enabled = !busy, modifier = Modifier.fillMaxWidth(),
-            onClick = { request("backup") }
+            onClick = { request(BackupAction.BACKUP, null) }
         ) { Text("Back up now") }
         OutlinedButton(
             enabled = !busy, modifier = Modifier.fillMaxWidth(),
-            onClick = { request("list") }
+            onClick = { request(BackupAction.LIST, null) }
         ) { Text("Find available backups") }
 
         if (busy) {
@@ -314,17 +155,25 @@ internal fun CloudBackupScreen(
         }
         if (failure != null) CloudBackupErrorMessage(checkNotNull(failure))
         else if (message.isNotBlank()) Text(message)
+        if (state.warning.isNotBlank()) Text(state.warning)
         remote.forEachIndexed { index, item ->
             OutlinedButton(
                 enabled = !busy, modifier = Modifier.fillMaxWidth(),
-                onClick = { selected = item; confirming = true }
+                onClick = { selected = item }
             ) {
                 Text(backupLabel(index, item))
             }
         }
-        if (!busy && failure != null && failure != CloudBackupFailure.SESSION && lastAction != null) {
+        if (!busy && failure != null && failure != CloudBackupFailure.SESSION && state.retry != null) {
             OutlinedButton(
-                onClick = { request(lastAction!!) },
+                onClick = {
+                    val retry = state.retry
+                    if (retry.action == BackupAction.RESTORE) {
+                        selected = retry.target?.takeIf { it in remote }
+                    } else {
+                        request(retry.action, retry.target)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Retry") }
         }

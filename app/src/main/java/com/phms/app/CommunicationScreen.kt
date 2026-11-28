@@ -153,8 +153,11 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         PhmsPageHeading("Communication")
+        Text("Compose message", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(body, { body = it }, label = { Text("Message / reply text") }, modifier = Modifier.fillMaxWidth())
+        HorizontalDivider()
+        Text("Doctors", style = MaterialTheme.typography.titleLarge)
         val shownDoctors = doctors.displayed()
         if (shownDoctors.isEmpty()) Text("Add a doctor using Doctors in the dashboard.")
         shownDoctors.forEach { doctor -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
@@ -177,6 +180,7 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
             }
             TextButton(onClick = { record({ repository.recordReply(doctor.name + ": " + subject, body) }, "Reply recorded") }, enabled = body.isNotBlank()) { Text("Record reply manually") }
         } } }
+        HorizontalDivider()
         Text("Emergency contacts", style = MaterialTheme.typography.titleLarge)
         val shownContacts = contacts.displayed()
         if (shownContacts.isEmpty()) Text("No active emergency contacts. Add one from the dashboard.")
@@ -191,8 +195,9 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
             }
         } } }
         if (feedback.isNotBlank()) Text(feedback)
+        HorizontalDivider()
         Text("Monitoring alert forwarding", style = MaterialTheme.typography.titleLarge)
-        Text(ALERT_FORWARDING_NOTE)
+        Text(ALERT_FORWARDING_NOTE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val shownAlerts = alerts.displayed()
         if (shownAlerts.isEmpty()) Text("No monitoring alerts")
         val forwardText = "Please contact me regarding a PHMS alert."
@@ -209,8 +214,10 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
                 }) { Text("Text ${doctor.name}") } }
             }
         }
+        HorizontalDivider()
         Text("Outgoing message history", style = MaterialTheme.typography.titleLarge)
         outgoing.displayed().forEach { Text(it.title); Text(it.details); Text(it.status); HorizontalDivider() }
+        HorizontalDivider()
         Text("Recorded replies", style = MaterialTheme.typography.titleLarge)
         replies.displayed().forEach { reply ->
             Text(reply.title); Text(reply.status)

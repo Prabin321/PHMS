@@ -42,7 +42,7 @@ internal fun FeaturePage(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Heading(value: String) = Text(value, style = MaterialTheme.typography.headlineSmall)
+internal fun Heading(value: String) = Text(value, style = MaterialTheme.typography.headlineMedium)
 
 @Composable
 internal fun Field(label: String, value: String, multiline: Boolean = false, change: (String) -> Unit) {

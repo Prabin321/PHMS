@@ -125,7 +125,9 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
 
     val validEmail = { email: String -> android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 16.dp)
+        .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         Text("💬 Communication", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())

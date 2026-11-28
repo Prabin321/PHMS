@@ -110,6 +110,10 @@ internal data class ReminderSchedule(
         return null
     }
 
+    /** True only for the actual last scheduled occurrence, not a skipped future dose. */
+    fun isFinalOccurrence(scheduledAt: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        frequency == "Once" || Instant.ofEpochMilli(scheduledAt).atZone(zone).toLocalDate() == end
+
     companion object {
         fun decode(text: String): ReminderSchedule? = runCatching {
             val j = JSONObject(text)
@@ -395,6 +399,17 @@ internal class CommunicationRepository(private val database: PhmsDatabase, priva
     fun <T : Any> newDisplay(empty: T): SessionDisplay<T> = SessionDisplay(session, empty)
 
     fun observeDoctors(): Flow<SessionSnapshot<List<DoctorEntity>>> = session.observe(database.doctorDao().observeForUser(userId))
+
+    fun observeEmergencyContacts(): Flow<SessionSnapshot<List<StoredDesignee>>> = session.observe(
+        dao.observeDesignees(userId).map { rows -> rows.mapNotNull(DesigneeRecords::decode).filter { !it.revoked } }
+    )
+
+    suspend fun currentEmergencyContact(id: Long, revision: Long): StoredDesignee? {
+        session.requireCurrent()
+        val contact = dao.designee(id, userId)?.let(DesigneeRecords::decode)
+        session.requireCurrent()
+        return contact?.takeIf { !it.revoked && it.revision == revision }
+    }
 
     fun observeReplies(): Flow<SessionSnapshot<List<CareRecord>>> = session.observe(dao.observe(userId, REPLY))
 

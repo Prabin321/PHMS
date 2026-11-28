@@ -156,4 +156,24 @@ class MedicationCommunicationScreenTest {
         compose.waitUntil(5_000) { has(COMMUNICATION_SESSION_ENDED) }
         assertTrue(!has("Dr. Alice") && !has("Missed dose"))
     }
+    @Test
+    fun finalTakenDoseShowsPrescriptionComplete() {
+        val id = dose(alice, "Demo Medicine")
+        val repository = MedicationRepository(db, bind(alice))
+        runBlocking { repository.markTaken(id, now) }
+        compose.setContent { PHMSTheme { MedicationScreen(repository, onExit = {}) } }
+        compose.waitUntil(5_000) { has("Prescription complete") }
+        assertTrue(has("Taken (self-reported)"))
+    }
+
+    @Test
+    fun openingRecordedReplyMarksItRead() {
+        val repository = CommunicationRepository(db, bind(alice))
+        val id = runBlocking { repository.recordReply("Demo reply", "Fictional response") }
+        compose.setContent { PHMSTheme { CommunicationScreen(repository, onExit = {}) } }
+        compose.waitUntil(5_000) { has("Demo reply") }
+        compose.onNodeWithText("Open reply").performScrollTo().performClick()
+        compose.waitUntil(5_000) { has("Fictional response") }
+        assertEquals("Read", runBlocking { db.careDao().find(id, alice) }!!.status)
+    }
 }

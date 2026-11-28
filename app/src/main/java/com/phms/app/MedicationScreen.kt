@@ -272,6 +272,9 @@ internal fun MedicationScreen(
                 Text("Scheduled: ${Instant.ofEpochMilli(record.created).atZone(ZoneId.systemDefault()).toLocalDateTime()}")
             }
             Text(record.status.substringBefore(" @ "))
+            if (schedule?.isFinalOccurrence(record.created) == true && record.status.startsWith(MedicationDoses.TAKEN_SELF_REPORTED)) {
+                Text("Prescription complete", color = MaterialTheme.colorScheme.primary)
+            }
             record.status.substringAfterLast(" @ ", "").toLongOrNull()?.let { Text("Acknowledged: ${Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime()}") }
             if (record.status == MedicationDoses.RECORDED) Row {
                 TextButton(onClick = { finish(record, taken = true) }) { Text("Record taken") }

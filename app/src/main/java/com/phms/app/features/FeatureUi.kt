@@ -87,7 +87,7 @@ internal class ScreenTask(private val launchOnScreen: (suspend () -> Unit) -> Un
     var error by mutableStateOf("")
         private set
 
-    fun <T> run(work: () -> T, done: (T) -> Unit) {
+    fun <T> run(work: suspend () -> T, done: (T) -> Unit) {
         if (busy) return
         busy = true
         error = ""

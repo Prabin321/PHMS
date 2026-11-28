@@ -396,7 +396,9 @@ Every protected Compose route (including Dashboard and health records) must chec
 - Priority buttons clamp to 1 to 5.
 
 ### 5.6 Search (SRCH-001 to SRCH-004)
-- Category spinner: Vital Signs, Medication, Diet, Notes, Appointments. Each runs a `LIKE '%keyword%'` query on that category's text fields, **filtered by `userId`**.
+- Category spinner: Vital Signs, Medication history, Diet, Notes and Appointments. Search matches the trimmed keyword as a case-insensitive literal substring of the result title or description. A blank keyword lists that category's available records.
+- Vital Signs Search takes a one-time read from the current login's Vital Signs repository using the owner-scoped Room query. It displays blood pressure (both values), glucose level, cholesterol and heart rate with stored units and the reading's local date and time in `yyyy-MM-dd HH:mm` format, matching the Vital Signs card. Results are newest first with descending row ID for ties. The rendered type, full timestamp, values and unit are searchable. Search results are session-tagged and removed when that login ends or expires.
+- Diet, Notes and taken Medication retain their existing providers. Appointments and the last/next appointment lookups have no production provider, so SRCH-001 remains partial.
 - Empty result shows "No results found" and keeps the form (SRCH-002).
 - Quick actions: last appointment (`dateTime < now ORDER BY dateTime DESC LIMIT 1`), next appointment (`dateTime >= now ORDER BY dateTime ASC LIMIT 1`), medication history (all `dose_events` joined to medicine names, newest first). **SRCH-003 precondition uses appointments entered during REG-001 registration or maintained through DM-003, not REG-004 (Logout).**
 

@@ -40,6 +40,7 @@ import com.phms.app.features.DietScreen
 import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
+import com.phms.app.features.VitalSignsSearchSource
 import com.phms.app.data.CommunicationRepository
 import com.phms.app.data.DesigneeHandoffRepository
 import com.phms.app.data.DesigneeRepository
@@ -323,13 +324,23 @@ class MainActivity : ComponentActivity() {
                                             NotesScreen(healthStore, userId.toString(), notesAuthor, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Search -> {
-                                            val service = remember(userId) { SearchService(healthStore, null, medicationHistory = { owner ->
-                                                if (owner != userId.toString() || !currentSession()) emptyList() else
-                                                    PhmsDatabase.get(applicationContext).careDao().taken(userId).map { record ->
-                                                        com.phms.app.features.TakenDose(record.title, java.time.Instant.ofEpochMilli(record.status.substringAfterLast(" @ ").toLongOrNull() ?: record.created).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
-                                                    }
-                                            }) }
-                                            SearchScreen(service, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
+                                            val binding = remember(sessionStamp) { SessionBinding.of(login, userId) }
+                                            if (binding != null) {
+                                                val service = remember(binding, healthStore) {
+                                                    val database = PhmsDatabase.get(applicationContext)
+                                                    SearchService(
+                                                        healthStore, null,
+                                                        medicationHistory = { owner ->
+                                                            if (owner != userId.toString() || !currentSession()) emptyList() else
+                                                                database.careDao().taken(userId).map { record ->
+                                                                    com.phms.app.features.TakenDose(record.title, java.time.Instant.ofEpochMilli(record.status.substringAfterLast(" @ ").toLongOrNull() ?: record.created).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+                                                                }
+                                                        },
+                                                        vitalSigns = VitalSignsSearchSource(VitalSignsRepository(database, binding))::results
+                                                    )
+                                                }
+                                                SearchScreen(service, binding, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
                                         }
                                         DashboardPage.Doctors -> {
                                             val doctors = remember(userId) {

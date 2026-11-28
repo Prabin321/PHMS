@@ -22,6 +22,13 @@ Both run in one `MainActivity` session, with real screens, the app's single logi
 | VIT-003 | Edit a reading; revalidated and saved | Edit flow, with conflict detection | `VitalSignsServiceTest`, `VitalSignsScreenTest` | Implemented, accepted |
 | VIT-004 | Check limits; out-of-limit triggers a MON-004 alert | Limit checker; the alert is recorded in the reading's transaction | `VitalLimitCheckerTest`, `MonitoringPersistenceTest`, Vital journey step 2 | Implemented, accepted |
 
+## Search
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| SRCH-001 | Search the signed-in user's records by keyword and category | Vital Signs, Diet, Notes and taken Medication. Vital Signs matches type, full local card timestamp, values and stored unit | `VitalSignsSearchTest`, `VitalSignsSearchNavigationTest`, `VitalSignsSearchSessionTest`, `ImportedFeatureTest` | **Partial:** Appointment search lacks a provider |
+| SRCH-002 | Show “No results found” after a search with no matches and keep the search form open | A nonmatching Vital Signs keyword clears the previous result and leaves the category and keyword controls visible | `VitalSignsSearchNavigationTest` | Vital Signs UI path covered; formal acceptance pending |
+
 ## Monitoring
 
 | Req | SRA requires | Implemented | Tests | Status |

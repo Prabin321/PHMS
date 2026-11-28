@@ -10,6 +10,7 @@ import com.phms.app.monitoring.DesigneeDirectory
 import com.phms.app.monitoring.MonitoringEvent
 import com.phms.app.monitoring.MonitoringEventWriter
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * Vital Signs data access for one interactive login session (VIT-001 to VIT-004, MON-004).
@@ -61,6 +62,10 @@ internal class VitalSignsRepository(
         session.observe(readings.observeForUserByType(userId, type))
 
     fun observeLimits(): Flow<SessionSnapshot<List<VitalLimitEntity>>> = session.observe(limits.observeForUser(userId))
+
+    /** One owner-scoped snapshot for an explicit search, in the same order as the readings screen. */
+    suspend fun readingsForSearch(): List<VitalSignEntity> =
+        authorizedRead { readings.observeForUser(userId).first() }
 
     /**
      * A consumer for this repository's session: run `display.collectFrom(observeReadings())`, read

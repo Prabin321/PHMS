@@ -74,7 +74,7 @@ internal fun EmergencyContactsScreen(repository: DesigneeRepository, onExit: () 
                 .phmsContentPanel().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(EMERGENCY_CONTACTS_TITLE, style = MaterialTheme.typography.headlineMedium)
+            PhmsPageHeading(EMERGENCY_CONTACTS_TITLE)
             Text(CONTACT_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }
         }
@@ -107,7 +107,7 @@ internal fun EmergencyContactsScreen(repository: DesigneeRepository, onExit: () 
         .padding(horizontal = 14.dp, vertical = 16.dp)
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
-        Text(EMERGENCY_CONTACTS_TITLE, style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading(EMERGENCY_CONTACTS_TITLE)
         Text(EMERGENCY_CONTACTS_NOTE, style = MaterialTheme.typography.bodyMedium)
         if (feedback.isNotEmpty()) Text(feedback, color = MaterialTheme.colorScheme.primary)
 

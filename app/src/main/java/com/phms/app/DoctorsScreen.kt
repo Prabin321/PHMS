@@ -98,7 +98,7 @@ internal fun DoctorsScreen(repository: DoctorRepository, onExit: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
-            Text("Doctors", style = MaterialTheme.typography.headlineMedium)
+            PhmsPageHeading("Doctors")
         }
         PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
             DoctorsTab.entries.forEach { tab ->

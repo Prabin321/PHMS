@@ -119,7 +119,7 @@ internal fun RegistrationScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Create your PHMS account", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Create your PHMS account")
         Text(
             "Enter your contact details and choose how to recover your account.",
             color = MaterialTheme.colorScheme.onSurfaceVariant

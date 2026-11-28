@@ -272,7 +272,7 @@ internal fun CloudBackupScreen(
             .phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Encrypted Cloud Backup", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Encrypted Cloud Backup")
         Text("Google Drive private app-data storage · Encrypted on this device")
         Text(
             "Restore works only while this installation's Android Keystore key remains available. " +

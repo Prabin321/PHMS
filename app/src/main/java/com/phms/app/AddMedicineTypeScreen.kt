@@ -81,7 +81,7 @@ internal fun AddMedicineTypeScreen(repository: MedicineTypeRepository, onExit: (
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary
         )
-        Text("Add Medicine Type", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Add Medicine Type")
         RequiredFieldsNote()
         if (result == MedicineTypeSaveResult.MissingName) RequiredFieldsError()
         OutlinedTextField(

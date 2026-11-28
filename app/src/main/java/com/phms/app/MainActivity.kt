@@ -61,7 +61,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Medication, Communication, EmergencyContacts, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Medication, Communication, EmergencyContacts, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, Appointments, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -323,6 +323,10 @@ class MainActivity : ComponentActivity() {
                                         DashboardPage.Notes -> {
                                             NotesScreen(healthStore, userId.toString(), notesAuthor, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
+                                        DashboardPage.Appointments -> {
+                                            NotesScreen(healthStore, userId.toString(), notesAuthor,
+                                                onExit = { dashboardPage = DashboardPage.Overview }, appointmentsOnly = true)
+                                        }
                                         DashboardPage.Search -> {
                                             val binding = remember(sessionStamp) { SessionBinding.of(login, userId) }
                                             if (binding != null) {
@@ -406,6 +410,7 @@ class MainActivity : ComponentActivity() {
                                             onDiet = { dashboardPage = DashboardPage.Diet },
                                             onNotes = { dashboardPage = DashboardPage.Notes },
                                             onSearch = { dashboardPage = DashboardPage.Search },
+                                            onAppointments = { dashboardPage = DashboardPage.Appointments },
                                             onAddMedicineType = { dashboardPage = DashboardPage.AddMedicineType },
                                             onEditRecords = { dashboardPage = DashboardPage.EditRecords },
                                             onExportData = { dashboardPage = DashboardPage.ExportData },

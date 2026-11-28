@@ -81,7 +81,7 @@ internal fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Login", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Login")
         if (registrationSucceeded) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -221,7 +221,7 @@ internal fun LoginOperationEndedScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("PHMS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Login", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Login")
         if (rejected) {
             Text("Incorrect username or password", color = MaterialTheme.colorScheme.error)
         }

@@ -32,7 +32,7 @@ internal fun SettingsScreen(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Settings")
         Text("Manage your PHMS account and personal records.")
         Card(
             modifier = Modifier.fillMaxWidth().phmsHoverLift(),

@@ -71,7 +71,7 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
                 .phmsContentPanel().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Communication", style = MaterialTheme.typography.headlineMedium)
+            PhmsPageHeading("Communication")
             Text(COMMUNICATION_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }
         }
@@ -133,7 +133,7 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
         .padding(horizontal = 14.dp, vertical = 16.dp)
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
-        Text("💬 Communication", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Communication")
         OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(body, { body = it }, label = { Text("Message / reply text") }, modifier = Modifier.fillMaxWidth())
         val shownDoctors = doctors.displayed()

@@ -12,7 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.phms.app.data.PhmsDatabase
 import androidx.room.withTransaction
+import androidx.sqlite.db.SimpleSQLiteQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +68,40 @@ internal object SafeExport {
         val plans = healthDao.plans(userId)
         val weights = healthDao.weights(userId)
         val notes = healthDao.notes(userId)
+        // Export all account-owned health, medication, alert and communication records,
+        // not just the original Diet/Notes subset. Table names are fixed (never user input).
+        // Alert delivery rows have no owner column; filter through their parent alert.
+        val extraTables = listOf(
+            Triple("vital_signs", "vital_sign", "SELECT * FROM vital_signs WHERE userId = ?"),
+            Triple("vital_limits", "vital_limit", "SELECT * FROM vital_limits WHERE userId = ?"),
+            Triple("care_records", "care_record", "SELECT * FROM care_records WHERE userId = ?"),
+            Triple("alerts", "monitoring_alert", "SELECT * FROM alerts WHERE userId = ?"),
+            Triple("alert_deliveries", "alert_delivery",
+                "SELECT d.* FROM alert_deliveries d JOIN alerts a ON a.id = d.alertId WHERE a.userId = ?")
+        )
+        val expandedRows = buildList {
+            extraTables.forEach { (_, recordKind, sql) ->
+                db.openHelper.readableDatabase.query(SimpleSQLiteQuery(sql, arrayOf<Any>(userId))).use { cursor ->
+                    val columns = cursor.columnNames
+                    val idColumn = cursor.getColumnIndex("id")
+                    while (cursor.moveToNext()) {
+                        val recordId = if (idColumn >= 0) cursor.getLong(idColumn).toString() else ""
+                        for (i in columns.indices) {
+                            val field = columns[i]
+                            if (field == "userId") continue
+                            val value = when (cursor.getType(i)) {
+                                android.database.Cursor.FIELD_TYPE_NULL -> ""
+                                android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(i).toString()
+                                android.database.Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(i).toString()
+                                android.database.Cursor.FIELD_TYPE_STRING -> cursor.getString(i).orEmpty()
+                                else -> "[binary data omitted]"
+                            }
+                            add(ExportRow(recordKind, recordId, field, value))
+                        }
+                    }
+                }
+            }
+        }
         buildList {
             add(ExportRow("account", userId.toString(), "first_name", user.firstName))
             add(ExportRow("account", userId.toString(), "last_name", user.lastName))
@@ -97,6 +136,7 @@ internal object SafeExport {
             weights.forEach { weight ->
                 add(ExportRow("weight", weight.day, "kilograms", weight.kilograms.toString()))
             }
+            addAll(expandedRows)
             notes.forEach { note ->
                 val id = note.id.toString()
                 add(ExportRow("note", id, "type", note.type))
@@ -170,6 +210,8 @@ internal fun ExportDataScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var desiredFormat by remember { mutableStateOf("csv") }
     var savedFile by remember { mutableStateOf<Pair<Uri, String>?>(null) }
+    var previewRows by remember { mutableStateOf<List<ExportRow>>(emptyList()) }
+    var showingPreview by remember { mutableStateOf(false) }
 
     fun save(uri: Uri?) {
         if (uri == null) {
@@ -181,11 +223,12 @@ internal fun ExportDataScreen(
             return
         }
         savedFile = null
+        previewRows = emptyList()
         val exportFormat = desiredFormat
         working = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val exported = withContext(Dispatchers.IO) {
                     val rows = SafeExport.snapshot(PhmsDatabase.get(context), userId)
                     if (!isStillSignedIn()) error("Session changed")
                     if (exportFormat == "csv") {
@@ -195,7 +238,9 @@ internal fun ExportDataScreen(
                     } else {
                         SafeExport.pdf(context, uri, rows)
                     }
+                    rows
                 }
+                previewRows = exported
                 savedFile = uri to exportFormat
                 message = "Export saved successfully."
             } catch (cancelled: CancellationException) {
@@ -215,10 +260,11 @@ internal fun ExportDataScreen(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Export Data", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Export Data")
+        Text("Files are saved through Android. Opening CSV or PDF files in another app requires a compatible viewer; use Preview or Share if no viewer is installed.", style = MaterialTheme.typography.bodySmall)
         Text(
-            "Export includes account contact information, doctors, medicine types, Diet, Weight, and Notes. " +
-                "Missing teammate modules are not included. Credentials, hashes, security answers, and keys are excluded."
+            "Export includes account contact information, doctors, appointments, medicine types, Diet, Weight, Notes, vital signs, medication history, communication, and monitoring alerts. " +
+                "Credentials, password hashes, security answers, and encryption keys are excluded."
         )
         Button(
             enabled = !working, modifier = Modifier.fillMaxWidth(),
@@ -229,7 +275,29 @@ internal fun ExportDataScreen(
             onClick = { desiredFormat = "pdf"; pdfLauncher.launch("phms-export.pdf") }
         ) { Text("Save PDF") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (showingPreview && isStillSignedIn()) {
+            AlertDialog(
+                onDismissRequest = { showingPreview = false },
+                title = { Text("Export data preview") },
+                text = {
+                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("This previews the data used to create your saved CSV/PDF file.")
+                        previewRows.take(150).forEach { row ->
+                            Text("${row.kind} #${row.id} · ${row.field}: ${row.value}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (previewRows.size > 150) Text("Showing 150 of ${previewRows.size} fields. The saved export includes all fields.")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showingPreview = false }) { Text("Close") } }
+            )
+        }
         savedFile?.let { (uri, format) ->
+            Button(
+                enabled = !working && isStillSignedIn(), modifier = Modifier.fillMaxWidth(),
+                onClick = { showingPreview = true }
+            ) { Text("Preview exported data in PHMS") }
             Button(
                 enabled = !working && isStillSignedIn(),
                 modifier = Modifier.fillMaxWidth(),

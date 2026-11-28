@@ -66,7 +66,11 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
     listOf(doctors.state, replies.state, outgoing.state, alerts.state).forEach { it.collectAsState(initial = null).value } // Recompose only.
 
     if (!repository.isSessionCurrent()) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)
+                .phmsContentPanel().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Text("Communication", style = MaterialTheme.typography.headlineMedium)
             Text(COMMUNICATION_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }

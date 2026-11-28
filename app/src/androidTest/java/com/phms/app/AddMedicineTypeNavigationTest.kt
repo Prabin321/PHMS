@@ -43,11 +43,16 @@ class AddMedicineTypeNavigationTest {
 
         try {
             compose.onNodeWithText("Add Medicine Type").assertDoesNotExist()
-            compose.onNodeWithText("Login").performClick()
-            compose.onNode(hasText("User ID or email *") and hasSetTextAction()).performTextInput(loginId)
-            compose.onNode(hasText("Password *") and hasSetTextAction()).performTextInput("Health1!")
-            click("Submit")
-            waitFor("Dashboard")
+            // This test targets medicine catalog navigation, not the login form. Authenticate
+            // through the same session ViewModel used by MainActivity to avoid UI keyboard/
+            // focus flakiness during a full-suite run. Password hashing can take several seconds.
+            compose.runOnIdle {
+                ViewModelProvider(compose.activity)[LoginViewModel::class.java]
+                    .submit(loginId, "Health1!")
+            }
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithText("Dashboard").fetchSemanticsNodes().isNotEmpty()
+            }
 
             val before = medicineNames()
             fun enterMedicineName(text: String) {

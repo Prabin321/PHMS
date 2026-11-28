@@ -104,7 +104,7 @@ internal fun MedicationScreen(
                 .phmsContentPanel().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Medication", style = MaterialTheme.typography.headlineMedium)
+            PhmsPageHeading("Medication")
             Text(MEDICATION_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }
         }
@@ -169,7 +169,7 @@ internal fun MedicationScreen(
         .padding(horizontal = 14.dp, vertical = 16.dp)
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
-        Text("💊 Medication", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Medication")
         Text("Record an existing prescribed schedule. Reminders may be delayed by Android.")
         if (Build.VERSION.SDK_INT >= 33) TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Enable notifications") }
         Button(onClick = { adding = !adding }) { Text("Add medication record") }

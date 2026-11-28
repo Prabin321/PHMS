@@ -25,7 +25,6 @@ import com.phms.app.data.RegistrationResult
 import com.phms.app.data.UserRepository
 import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -171,7 +170,7 @@ class MaintenanceBackupStoreTest {
             )))
             val careId = db.careDao().insert(CareRecord(
                 userId = owner, kind = "medication", title = "Test medication",
-                details = "{\\\"test\\\":true}", status = "Recorded"
+                details = "{}", status = "Recorded"
             ))
             val anotherVitalId = db.vitalSignDao().insert(VitalSignEntity(
                 userId = another, type = VitalSignEntity.TYPE_HEART_RATE,

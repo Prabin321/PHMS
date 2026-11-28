@@ -104,6 +104,8 @@ internal fun DoctorsScreen(repository: DoctorRepository, onExit: () -> Unit) {
             DoctorsTab.entries.forEach { tab ->
                 Tab(
                     selected = selectedTab == tab,
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = { selectTab(tab) },
                     enabled = !saving,
                     text = { Text(tab.label, textAlign = TextAlign.Center) }

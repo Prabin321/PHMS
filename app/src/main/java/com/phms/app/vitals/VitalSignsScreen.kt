@@ -21,6 +21,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -180,6 +181,8 @@ internal fun VitalSignsScreen(service: VitalSignsService, onExit: () -> Unit) {
             VitalsTab.entries.forEach { entry ->
                 Tab(
                     selected = tab == entry,
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = { showTab(entry) },
                     enabled = !busy,
                     text = { Text(entry.label, textAlign = TextAlign.Center, softWrap = !compact) }
@@ -497,6 +500,10 @@ private fun ReadingForm(
             VitalType.entries.forEach { option ->
                 FilterChip(
                     selected = option == type,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     enabled = !busy,
                     onClick = {
                         update {
@@ -532,6 +539,10 @@ private fun ReadingForm(
         options.forEach { option ->
             FilterChip(
                 selected = option == draft.unit,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                 enabled = !busy,
                 onClick = { update { copy(unit = option) }; errors = errors.copy(unit = null) },
                 label = { Text(option) },
@@ -573,6 +584,10 @@ private fun ReadingForm(
                 val choice = LocalOccurrence(draft.date.trim(), draft.time.trim(), zone.id, offset.totalSeconds)
                 FilterChip(
                     selected = draft.occurrence == choice,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     enabled = !busy,
                     onClick = { update { copy(occurrence = choice) } },
                     label = { Text("${if (index == 0) "First" else "Second"} (UTC${offset.id.replace("Z", "+00:00")})") }

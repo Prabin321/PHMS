@@ -57,7 +57,7 @@ internal fun Field(label: String, value: String, multiline: Boolean = false, cha
 internal fun <T> Choice(label: String, selected: T, options: List<T>, display: (T) -> String, select: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column {
-        Text(label)
+        Text(label, style = MaterialTheme.typography.labelLarge)
         OutlinedButton(onClick = { open = true }) { Text(display(selected)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->

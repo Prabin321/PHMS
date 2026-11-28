@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -170,7 +171,9 @@ internal fun MedicationScreen(
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         PhmsPageHeading("Medication")
-        Text("Record an existing prescribed schedule. Reminders may be delayed by Android.")
+        Text("Record an existing prescribed schedule.", style = MaterialTheme.typography.bodyMedium)
+        Text("Android may delay reminders when battery optimization or notification settings restrict delivery.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (Build.VERSION.SDK_INT >= 33) TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Enable notifications") }
         Button(onClick = { adding = !adding }) { Text("Add medication record") }
         if (adding) {
@@ -178,7 +181,15 @@ internal fun MedicationScreen(
             types.displayed().forEach { type -> TextButton(onClick = { name = type.name }) { Text(type.name) } }
             OutlinedTextField(name, { name = it }, label = { Text("Medicine name") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(dosage, { dosage = it }, label = { Text("Prescribed dosage (as recorded)") }, modifier = Modifier.fillMaxWidth())
-            Row { listOf("Once", "Daily").forEach { option -> FilterChip(selected = frequency == option, onClick = { frequency = option }, label = { Text(option) }) } }
+            Row { listOf("Once", "Daily").forEach { option -> FilterChip(
+                selected = frequency == option,
+                onClick = { frequency = option },
+                label = { Text(option) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            ) } }
             OutlinedButton(onClick = { TimePickerDialog(context, { _, h, m -> time = LocalTime.of(h, m) }, time.hour, time.minute, false).show() }) { Text("Reminder time: $time") }
             OutlinedButton(onClick = { pickDate(start) { start = it } }) { Text("Start date: $start") }
             OutlinedButton(onClick = { pickDate(end) { end = it } }) { Text("End date: $end") }

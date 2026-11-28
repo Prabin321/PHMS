@@ -171,7 +171,9 @@ internal fun MedicationScreen(
         .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         PhmsPageHeading("Medication")
-        Text("Record an existing prescribed schedule. Reminders may be delayed by Android.")
+        Text("Record an existing prescribed schedule.", style = MaterialTheme.typography.bodyMedium)
+        Text("Android may delay reminders when battery optimization or notification settings restrict delivery.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (Build.VERSION.SDK_INT >= 33) TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Enable notifications") }
         Button(onClick = { adding = !adding }) { Text("Add medication record") }
         if (adding) {

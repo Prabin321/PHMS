@@ -1,6 +1,7 @@
 package com.phms.app.features
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
@@ -13,7 +14,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun NotesScreen(store: HealthStore, userId: String, author: String, onExit: () -> Unit, appointmentsOnly: Boolean = false) {
@@ -86,7 +90,11 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                 Text(note.title)
                 if (appointmentsOnly) {
                     val date = note.fields["Appointment date (YYYY-MM-DD)"].orEmpty()
-                    Text("Visit date: $date", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                    val time = runCatching { LocalTime.parse(note.fields[APPOINTMENT_TIME_KEY].orEmpty()) }.getOrNull()
+                    Text(
+                        "Visit date: $date" + (time?.let { " · ${it.format(APPOINTMENT_TIME_DISPLAY)}" } ?: ""),
+                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium
+                    )
                     Text(if (runCatching { LocalDate.parse(date) }.getOrNull()?.isBefore(LocalDate.now()) == true) "Past visit" else "Upcoming or today")
                 } else {
                     Text("${note.type.label} · Priority ${note.priority} · #${note.id}")
@@ -203,6 +211,33 @@ private fun NoteEditor(
                 }
             }
         }
+        if (type == NoteType.APPOINTMENT) {
+            val storedTime = runCatching { LocalTime.parse(details[APPOINTMENT_TIME_KEY].orEmpty()) }.getOrNull()
+            Text(if (pastVisit) "Visit time (optional)" else "Appointment time" +
+                if (note.id != 0L) " (optional for existing records)" else "")
+            OutlinedButton(
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val initialTime = storedTime ?: LocalTime.of(9, 0)
+                    TimePickerDialog(
+                        context,
+                        { _, hour, minute ->
+                            details = details + (APPOINTMENT_TIME_KEY to LocalTime.of(hour, minute).toString())
+                            error = ""
+                        },
+                        initialTime.hour,
+                        initialTime.minute,
+                        false
+                    ).show()
+                }
+            ) { Text("Time: " + (storedTime?.format(APPOINTMENT_TIME_DISPLAY) ?: "Tap to choose time")) }
+            if (storedTime != null) {
+                TextButton(enabled = !busy, onClick = { details = details - APPOINTMENT_TIME_KEY }) {
+                    Text("Clear time")
+                }
+            }
+        }
     }
     if (type == NoteType.RECIPE) {
         androidx.compose.material3.FilterChip(
@@ -221,11 +256,22 @@ private fun NoteEditor(
             type == NoteType.APPOINTMENT && runCatching {
                 LocalDate.parse(values["Appointment date (YYYY-MM-DD)"].orEmpty())
             }.isFailure -> "Choose a valid appointment date."
+            type == NoteType.APPOINTMENT && !pastVisit && note.id == 0L &&
+                values[APPOINTMENT_TIME_KEY].isNullOrBlank() -> "Choose an appointment time."
+            type == NoteType.APPOINTMENT && !values[APPOINTMENT_TIME_KEY].isNullOrBlank() &&
+                runCatching { LocalTime.parse(values[APPOINTMENT_TIME_KEY]) }.isFailure ->
+                "Choose a valid appointment time."
             type == NoteType.APPOINTMENT && runCatching {
                 LocalDate.parse(values["Appointment date (YYYY-MM-DD)"].orEmpty())
             }.getOrNull()?.let {
                 if (pastVisit) !it.isBefore(LocalDate.now()) else it.isBefore(LocalDate.now())
             } == true -> if (pastVisit) "Past visits must be dated before today." else "Past dates cannot be scheduled."
+            type == NoteType.APPOINTMENT && !pastVisit && !values[APPOINTMENT_TIME_KEY].isNullOrBlank() &&
+                runCatching {
+                    val date = LocalDate.parse(values["Appointment date (YYYY-MM-DD)"].orEmpty())
+                    val time = LocalTime.parse(values[APPOINTMENT_TIME_KEY])
+                    date.atTime(time).isBefore(java.time.LocalDateTime.now())
+                }.getOrDefault(false) -> "Choose a future appointment date and time."
             type == NoteType.ARTICLE && runCatching {
                 LocalDate.parse(values.getValue("Date written (YYYY-MM-DD)"))
             }.getOrNull()?.toString()?.length != 10 -> "Enter a valid article date in YYYY-MM-DD format."
@@ -241,3 +287,8 @@ private fun NoteEditor(
         }
     }, cancel)
 }
+
+/** Saved as an optional detail, preserving date-only appointments and backups. */
+private const val APPOINTMENT_TIME_KEY = "Appointment time (HH:mm)"
+private val APPOINTMENT_TIME_DISPLAY: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("h:mm a", Locale.US)

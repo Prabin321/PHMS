@@ -13,10 +13,13 @@ import com.phms.app.vitals.VitalType
 import com.phms.app.vitals.toInput
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.time.ZoneId
 
 data class SearchResult(val title: String, val description: String)
-data class DoctorVisit(val doctor: String, val date: LocalDate)
+data class DoctorVisit(val doctor: String, val date: LocalDate, val time: LocalTime? = null)
 data class TakenDose(val medicine: String, val takenAt: LocalDateTime)
 
 // The team implements this interface with its repositories. Each method reads only the given user's records.
@@ -84,7 +87,10 @@ internal class SearchService(
                         val date = runCatching {
                             LocalDate.parse(note.fields["Appointment date (YYYY-MM-DD)"].orEmpty())
                         }.getOrNull() ?: return@mapNotNull null
-                        DoctorVisit(note.title, date)
+                        val time = runCatching {
+                            LocalTime.parse(note.fields["Appointment time (HH:mm)"].orEmpty())
+                        }.getOrNull()
+                        DoctorVisit(note.title, date, time)
                     }
                 val today = LocalDate.now()
                 val relevant = when (category) {
@@ -92,7 +98,11 @@ internal class SearchService(
                     SearchCategory.NEXT_VISIT -> listOfNotNull(visits.filter { it.date >= today }.minByOrNull { it.date })
                     else -> visits.sortedBy { it.date }
                 }
-                relevant.map { SearchResult(it.doctor, it.date.toString()) }
+                relevant.map {
+                    val formattedTime = it.time?.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+                    SearchResult(it.doctor, it.date.toString() +
+                        (formattedTime?.let { time -> " · $time" } ?: ""))
+                }
             }
         }
         val keyword = query.trim()

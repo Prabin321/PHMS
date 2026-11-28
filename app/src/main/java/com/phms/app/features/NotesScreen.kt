@@ -95,7 +95,14 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                         "Visit date: $date" + (time?.let { " · ${it.format(APPOINTMENT_TIME_DISPLAY)}" } ?: ""),
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium
                     )
-                    Text(if (runCatching { LocalDate.parse(date) }.getOrNull()?.isBefore(LocalDate.now()) == true) "Past visit" else "Upcoming or today")
+                    val visitDate = runCatching { LocalDate.parse(date) }.getOrNull()
+                    val visitStatus = when {
+                        visitDate == null -> "Date unavailable"
+                        visitDate.isBefore(LocalDate.now()) -> "Past visit"
+                        visitDate.isAfter(LocalDate.now()) -> "Upcoming"
+                        else -> "Today"
+                    }
+                    Text(visitStatus)
                 } else {
                     Text("${note.type.label} · Priority ${note.priority} · #${note.id}")
                 }

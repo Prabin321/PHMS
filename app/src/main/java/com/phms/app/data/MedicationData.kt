@@ -83,6 +83,10 @@ internal data class ReminderSchedule(
         copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null,
             doseCheck = DoseCheck.Pending, restoredHistory = false)
 
+    /** True only for a dose scheduled on the prescription's final calendar date, or a one-time prescription. */
+    fun isFinalOccurrence(scheduledAt: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        frequency == "Once" || Instant.ofEpochMilli(scheduledAt).atZone(zone).toLocalDate() == end
+
     fun at(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Long = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
 
     fun first(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
@@ -439,6 +443,19 @@ internal class CommunicationRepository(private val database: PhmsDatabase, priva
     fun <T : Any> newDisplay(empty: T): SessionDisplay<T> = SessionDisplay(session, empty)
 
     fun observeDoctors(): Flow<SessionSnapshot<List<DoctorEntity>>> = session.observe(database.doctorDao().observeForUser(userId))
+
+    /** Only non-revoked contacts from the signed-in account can appear in Communication. */
+    fun observeEmergencyContacts(): Flow<SessionSnapshot<List<StoredDesignee>>> = session.observe(
+        dao.observeDesignees(userId).map { rows -> rows.mapNotNull(DesigneeRecords::decode).filter { !it.revoked } }
+    )
+
+    /** Revalidate the contact revision at click time to prevent sending to a revoked/edited number. */
+    suspend fun currentEmergencyContact(id: Long, revision: Long): StoredDesignee? {
+        session.requireCurrent()
+        val contact = dao.designee(id, userId)?.let(DesigneeRecords::decode)
+        session.requireCurrent()
+        return contact?.takeIf { !it.revoked && it.revision == revision }
+    }
 
     fun observeReplies(): Flow<SessionSnapshot<List<CareRecord>>> = session.observe(dao.observe(userId, REPLY))
 

@@ -6,6 +6,7 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 **How to use this file**
 - Every requirement has an ID (e.g. `REG-001`). Use these IDs in code comments, commit messages, and the Test Plan so everything traces back to the SRA.
 - Tick the box in the tracker when a requirement is built and tested.
+- **Final audit:** See [`docs/acceptance/final-sra-gap-audit-2026-11-28.md`](acceptance/final-sra-gap-audit-2026-11-28.md). The checkboxes below are an older implementation tracker and are **not** a current certification of completion. The live Nov 28 Google Drive test is recorded there and in the acceptance matrix; detailed communication/monitoring requirements remain partial.
 
 ---
 

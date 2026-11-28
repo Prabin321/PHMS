@@ -138,7 +138,7 @@ internal object ExpandedBackupRows {
     }
 
     /** Parse before the Room transaction. Returns a value safe to pass to replace(). */
-    internal fun validated(root: JSONObject, userId: Long): Rows = Rows(parse(root, userId))
+    internal fun validated(root: JSONObject, userId: Long): Rows = Rows.from(root, userId)
 
     internal class Rows private constructor(private val parsed: List<Parsed>) {
         companion object {

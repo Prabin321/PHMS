@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -149,7 +150,8 @@ class InternationalPhoneFieldTest {
         compose.onNodeWithText("Country or region").assertExists()
         compose.onNode(hasSetTextAction() and hasText("Search name or dialing code"))
             .performTextInput(next)
-        compose.onNode(hasText(next) and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(hasText(next) and hasAnyAncestor(isDialog()) and
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
     }
 
     private fun assertRawPhone(expected: String) {

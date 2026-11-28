@@ -1,6 +1,6 @@
 # Increment 2 acceptance matrix: Vital Signs, Monitoring, Medication, Communication
 
-Branch `feature/integration-acceptance`, over `0372c14`. Room v10/v11 are PROVISIONAL. The requirement text is quoted from the signed SRA (`docs/requirements.md`).
+Living implementation/acceptance notes; initial material came from `feature/integration-acceptance` over `0372c14`. Updated with owner-observed Nov 28 live Drive verification. This document does **not** certify formal acceptance of all SRA requirements. The requirement text is quoted from the signed SRA (`docs/requirements.md`).
 
 **Status legend:**
 - **Implemented, accepted:** the SRA behavior exists and an end-to-end or service-path test exercises it. It is still **not ticked** in `requirements.md`; ticking is a team decision after a formal test plan review.
@@ -33,8 +33,8 @@ Both run in one `MainActivity` session, with real screens, the app's single logi
 
 | Req | SRA requires | Implemented | Tests | Status |
 | --- | --- | --- | --- | --- |
-| DM-004 | Encrypt and upload health records and record the last backup date | V4 captures supported owner records including Appointments and Monitoring history. Contact details and operational deliveries are excluded. Existing AES-GCM envelope and Drive transport are used | `AppointmentBackupTest`, `ExpandedBackupStoreTest`, `EncryptedBackupCodecTest` | **Partial:** live Drive round trip unverified |
-| DM-005 | Restore the selected backup after confirmation | V2 plus both historical v3 layouts and v4, with owner-scoped atomic restore, preserved live consent, paused schedules and historical alerts without delivery work | `MaintenanceBackupStoreTest`, `ExpandedBackupStoreTest`, `AppointmentBackupTest`, `RestoredMedicationScreenTest` | **Partial:** installation key required; live Drive restore unverified |
+| DM-004 | Encrypt and upload health records and record the last backup date | V4 captures supported owner records including Appointments and Monitoring history. Contact details and operational deliveries are excluded. AES-GCM envelope and Drive private app-data transport are used | `AppointmentBackupTest`, `ExpandedBackupStoreTest`, `EncryptedBackupCodecTest`; **manual emulator test, 2026-11-28**: Google OAuth, verified encrypted upload (2:15:11 AM), backup list with one item | **Verified for one live backup on same installation. Partial against literal “all records” wording:** contact and operational delivery records intentionally excluded; full formal manual suite and multi-account cases pending |
+| DM-005 | Restore the selected backup after confirmation | V2 plus both historical v3 layouts and v4, with owner-scoped atomic restore, preserved live consent, paused schedules and historical alerts without delivery work | `MaintenanceBackupStoreTest`, `ExpandedBackupStoreTest`, `AppointmentBackupTest`, `RestoredMedicationScreenTest`; **manual emulator test, 2026-11-28**: select Backup 1, confirm restore, success screen; temporary post-backup note disappears and prior appointment/records return | **Verified for one live same-installation restore. Partial for portability / other backup versions:** original Android Keystore key required; format-specific negative tests and formal acceptance pending |
 
 ## Monitoring
 

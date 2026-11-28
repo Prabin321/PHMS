@@ -97,7 +97,7 @@ internal object ExpandedBackupRows {
             val rows = (0 until source.length()).map { index ->
                 val row = source.getJSONObject(index)
                 require(row.length() == table.columns.size)
-                val values = table.columns.map { column ->
+                val values = table.columns.map<Column, Any?> { column ->
                     require(row.has(column.name)) { "Missing backup field" }
                     if (row.isNull(column.name)) {
                         require(column.nullable) { "Missing required backup value" }

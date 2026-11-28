@@ -99,7 +99,11 @@ internal fun MedicationScreen(
     types.state.collectAsState(initial = null).value
 
     if (!repository.isSessionCurrent()) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)
+                .phmsContentPanel().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Text("Medication", style = MaterialTheme.typography.headlineMedium)
             Text(MEDICATION_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }
@@ -161,7 +165,9 @@ internal fun MedicationScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 16.dp)
+        .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         Text("💊 Medication", style = MaterialTheme.typography.headlineMedium)
         Text("Record an existing prescribed schedule. Reminders may be delayed by Android.")

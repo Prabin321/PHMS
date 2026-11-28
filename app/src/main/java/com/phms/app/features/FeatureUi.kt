@@ -1,6 +1,5 @@
 package com.phms.app.features
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -13,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import com.phms.app.phmsContentPanel
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -34,10 +34,7 @@ internal fun FeaturePage(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 16.dp)
-            .background(
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                MaterialTheme.shapes.large
-            )
+            .phmsContentPanel()
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content
@@ -45,7 +42,7 @@ internal fun FeaturePage(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Heading(value: String) = Text(value, style = MaterialTheme.typography.headlineSmall)
+internal fun Heading(value: String) = Text(value, style = MaterialTheme.typography.headlineMedium)
 
 @Composable
 internal fun Field(label: String, value: String, multiline: Boolean = false, change: (String) -> Unit) {

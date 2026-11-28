@@ -1,8 +1,14 @@
 package com.phms.app
 
 import android.os.Bundle
+import android.content.Intent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityCompat
+import androidx.core.app.ActivityOptionsCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -69,6 +75,52 @@ class MainActivity : ComponentActivity() {
     private val recovery by viewModels<RecoveryViewModel>()
 
     private var foreground by mutableStateOf(false)
+    // Instance-local collaborators let instrumentation drive the production Activity result path.
+    internal var startDriveResolution: (Int, IntentSenderRequest) -> Unit = { code, request ->
+        ActivityCompat.startIntentSenderForResult(
+            this, request.intentSender, code, request.fillInIntent, request.flagsMask, request.flagsValues, 0, null
+        )
+    }
+    internal var authorizeDrive: (ActivityResultRegistry, (DriveAuthorizationResult) -> Unit) -> Unit =
+        { registry, complete -> requestDriveAuthorization(this, registry, complete) }
+    internal var runDriveOperation: CloudBackupOperation = { session, action, target, token, authorized, update ->
+        runCloudBackupOperation(applicationContext, session.userId, action, target, token, authorized, update)
+    }
+    private val interruptedBackup by lazy { lastCustomNonConfigurationInstance as? BackupInterruption }
+
+    // Keep Google result intents out of ComponentActivity's saved registry state.
+    private val driveResults = object : ActivityResultRegistry() {
+        override fun <I, O> onLaunch(
+            requestCode: Int,
+            contract: ActivityResultContract<I, O>,
+            input: I,
+            options: ActivityOptionsCompat?
+        ) {
+            startDriveResolution(requestCode, input as IntentSenderRequest)
+        }
+    }
+    private val cloudBackup = lazy {
+        CloudBackupController(lifecycleScope, login::isCurrentSession, { authorizeDrive(driveResults, it) }) {
+            session, action, target, token, authorized, update ->
+            runDriveOperation(session, action, target, token, authorized, update)
+        }.also { controller -> interruptedBackup?.let(controller::showInterruption) }
+    }
+
+    @Deprecated("Retains only session-bound backup interruption metadata during configuration changes.")
+    override fun onRetainCustomNonConfigurationInstance(): Any? =
+        if (cloudBackup.isInitialized()) cloudBackup.value.interruption() else null
+
+    @Deprecated("Routes the transient Drive authorization result to its Activity-owned registry.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!driveResults.dispatchResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onDestroy() {
+        if (cloudBackup.isInitialized()) cloudBackup.value.abandon()
+        super.onDestroy()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -130,7 +182,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var dashboardPage by remember(activeUserId) { mutableStateOf(DashboardPage.Overview) }
+            var dashboardPage by remember(activeUserId) {
+                val interruption = interruptedBackup
+                mutableStateOf(
+                    if (interruption != null && interruption.session.userId == activeUserId &&
+                        login.isCurrentSession(interruption.session)
+                    ) DashboardPage.CloudBackup else DashboardPage.Overview
+                )
+            }
             val deadline by login.expiresAt.collectAsState()
 
             LaunchedEffect(foreground, deadline) {
@@ -363,8 +422,16 @@ class MainActivity : ComponentActivity() {
                                         }
                                         DashboardPage.CloudBackup -> CloudBackupScreen(
                                             userId = userId,
-                                            stillSignedIn = currentSession,
-                                            onExit = { dashboardPage = DashboardPage.Settings }
+                                            state = cloudBackup.value.stateFor(sessionStamp),
+                                            request = { action, target ->
+                                                if (foreground && sessionStamp != null) {
+                                                    cloudBackup.value.request(sessionStamp, action, target)
+                                                }
+                                            },
+                                            onExit = {
+                                                sessionStamp?.let(cloudBackup.value::leave)
+                                                dashboardPage = DashboardPage.Settings
+                                            }
                                         )
                                         DashboardPage.Settings -> SettingsScreen(
                                             onExport = { dashboardPage = DashboardPage.ExportData },

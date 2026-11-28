@@ -10,6 +10,20 @@ internal data class CareRecord(@PrimaryKey(autoGenerate = true) val id: Long = 0
 internal interface CareDao {
     @Query("SELECT * FROM care_records WHERE userId = :userId AND kind = :kind ORDER BY id DESC")
     fun observe(userId: Long, kind: String): Flow<List<CareRecord>>
+    @Query("SELECT * FROM care_records WHERE userId = :userId AND kind IN ('medication', 'communication', 'outgoing', 'designee') ORDER BY id")
+    suspend fun backupRecords(userId: Long): List<CareRecord>
+
+    @Query("SELECT id FROM care_records WHERE userId = :userId AND kind = 'medication'")
+    suspend fun medicationIdsForRestore(userId: Long): List<Long>
+
+    @Query("DELETE FROM care_records WHERE userId = :userId AND kind IN ('medication', 'communication', 'outgoing')")
+    suspend fun deleteRestoredRecords(userId: Long)
+
+    @Query("UPDATE care_records SET status = 'Recorded', details = :details, created = :at WHERE id = :id AND userId = :userId AND kind = 'medication' AND status = 'Paused after restore'")
+    suspend fun resumeRestoredDose(id: Long, userId: Long, details: String, at: Long): Int
+
+    @Query("UPDATE care_records SET status = 'Skipped when reminders resumed', details = :details WHERE id = :id AND userId = :userId AND kind = 'medication' AND status = 'Paused after restore'")
+    suspend fun archiveRestoredDose(id: Long, userId: Long, details: String): Int
     @Query("SELECT * FROM care_records WHERE id = :id AND userId = :userId")
     suspend fun find(id: Long, userId: Long): CareRecord?
     @Query("SELECT * FROM care_records WHERE kind = 'medication' AND status = 'Recorded'")
@@ -41,7 +55,8 @@ internal interface CareDao {
      * then decoded strictly; this filter only narrows the scan.
      */
     @Query("""
-        SELECT * FROM care_records WHERE kind = 'medication' AND created <= :now AND id > :afterId
+        SELECT * FROM care_records WHERE kind = 'medication' AND status != 'Paused after restore' AND created <= :now AND id > :afterId
+          AND details NOT LIKE '%"restoredHistory":true%'
           AND (details LIKE '%"doseCheck":"pending"%' OR details LIKE '%"doseCheck":"failed"%'
                OR (status = 'Recorded' AND details NOT LIKE '%"doseCheck"%'))
         ORDER BY id LIMIT :limit

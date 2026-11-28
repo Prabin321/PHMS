@@ -29,6 +29,13 @@ Both run in one `MainActivity` session, with real screens, the app's single logi
 | SRCH-001 | Search the signed-in user's records by keyword and category | Vital Signs, Diet, Notes and taken Medication. Vital Signs matches type, full local card timestamp, values and stored unit | `VitalSignsSearchTest`, `VitalSignsSearchNavigationTest`, `VitalSignsSearchSessionTest`, `ImportedFeatureTest` | **Partial:** Appointment search lacks a provider |
 | SRCH-002 | Show “No results found” after a search with no matches and keep the search form open | A nonmatching Vital Signs keyword clears the previous result and leaves the category and keyword controls visible | `VitalSignsSearchNavigationTest` | Vital Signs UI path covered; formal acceptance pending |
 
+## Backup and restore
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| DM-004 | Encrypt and upload the signed-in user's health records and update the last backup date | V3 expands local capture to Vital Signs, Medication, Communication, Emergency Contacts and Monitoring history. Unreadable Medication or Emergency Contacts rows abort capture before upload. Existing Drive transport and v1 encryption envelope are used | `ExpandedBackupStoreTest`, `CloudBackupErrorMessageTest`, `EncryptedBackupCodecTest`, `MaintenanceBackupStoreTest` | **Partial:** live Drive round trip unverified |
+| DM-005 | Restore the selected backup after confirmation | V2 compatibility, owner-scoped transactional v3 replacement with destructive-change disclosure, live contacts and consent preserved, restored schedules paused and historical alerts without delivery work | `ExpandedBackupStoreTest`, `MaintenanceBackupStoreTest`, `RestoredMedicationScreenTest` | **Partial:** live Drive restore unverified; original installation key required |
+
 ## Monitoring
 
 | Req | SRA requires | Implemented | Tests | Status |

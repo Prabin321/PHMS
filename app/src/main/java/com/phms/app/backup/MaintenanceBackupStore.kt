@@ -9,12 +9,15 @@ import com.phms.app.data.NoteDetailsEntity
 import com.phms.app.data.NoteEntity
 import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.WeightEntity
+import com.phms.app.monitoring.DesigneeMutationGate
 import java.util.Locale
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
- * Internal snapshot for every user-owned record type presently deployed in Room v8.
+ * Versioned snapshot of persistent, account-owned health data.
  * No credentials or verifier material. Cloud transport must encrypt with
  * EncryptedBackupCodec BEFORE transmitting, verify upload and authenticate
  * the downloaded envelope BEFORE passing decoded bytes to restore().
@@ -72,6 +75,8 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
                             .put("favorite", detail?.favorite ?: false))
                     }
                 })
+            ExpandedBackup.captureInto(database, userId, data)
+            ExpandedBackup.decode(data, userId, MAX_ROWS)
             check(stillActive()) { "Session changed" }
             data.toString().toByteArray(Charsets.UTF_8).also {
                 require(it.size <= MAX_BYTES) { "Backup exceeds safe size limit" }
@@ -82,15 +87,20 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
      * The caller must verify the authenticated encryption envelope before invoking.
      * Parse and validate all records first. One Room transaction replaces only the
      * intended user's rows; errors roll back changes, preserving all other accounts.
+     * Returns removed dose IDs only after commit, for best-effort notification cleanup.
      */
-    suspend fun restore(userId: Long, plaintext: ByteArray, stillActive: () -> Boolean) {
+    suspend fun restore(userId: Long, plaintext: ByteArray, stillActive: () -> Boolean): List<Long> {
         require(userId > 0 && plaintext.size <= MAX_BYTES) { "Invalid backup size" }
-        val root = JSONObject(plaintext.toString(Charsets.UTF_8))
-        require(root.getString("format") == FORMAT && root.getInt("version") == VERSION) {
+        val parser = JSONTokener(plaintext.toString(Charsets.UTF_8))
+        val root = parser.nextValue() as? JSONObject ?: throw IllegalArgumentException("Invalid backup payload")
+        require(parser.nextClean() == '\u0000') { "Unexpected backup data after payload" }
+        val version = root.get("version")
+        require(root.getString("format") == FORMAT && (version == LEGACY_VERSION || version == VERSION)) {
             "Unrecognized or incompatible backup version"
         }
         if (root.getLong("ownerId") != userId) throw BackupAccountMismatch()
         val loginKey = root.getString("ownerLoginKey")
+        val expanded = if (version == VERSION) ExpandedBackup.decode(root, userId, MAX_ROWS) else null
 
         fun array(name: String): JSONArray = root.getJSONArray(name).also {
             require(it.length() <= MAX_ROWS) { "Too many rows in $name" }
@@ -191,7 +201,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
             note to detail
         }
 
-        database.withTransaction {
+        suspend fun replace() = database.withTransaction {
             check(stillActive()) { "Session ended" }
             val account = database.userDao().findById(userId) ?: error("Account unavailable")
             if (account.loginIdKey != loginKey) throw BackupAccountMismatch()
@@ -219,13 +229,17 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
                 health.insertNote(note)
                 if (details != null) health.saveDetails(details)
             }
+            val removedDoses = expanded?.replace(database, userId).orEmpty()
             check(stillActive()) { "Session changed during restore" }
+            removedDoses
         }
+        return if (expanded == null) replace() else DesigneeMutationGate.mutex.withLock { replace() }
     }
 
     private companion object {
         const val FORMAT = "PHMS-MAINTENANCE"
-        const val VERSION = 2
+        const val LEGACY_VERSION = 2
+        const val VERSION = 3
         const val MAX_ROWS = 100_000
         const val MAX_BYTES = 32 * 1024 * 1024
         const val MAX_FIELDS_CHARS = 250_000

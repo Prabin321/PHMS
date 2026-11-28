@@ -277,6 +277,33 @@ internal fun MedicationScreen(
                 TextButton(onClick = { finish(record, taken = true) }) { Text("Record taken") }
                 TextButton(onClick = { finish(record, taken = false) }) { Text("Record missed") }
             }
+            if (record.status == MedicationDoses.PAUSED_AFTER_RESTORE) {
+                TextButton(onClick = {
+                    scope.launch {
+                        message = try {
+                            when (val result = repository.resumeRestoredDose(record.id, nowMillis())) {
+                                is MedicationRepository.ResumeResult.Resumed -> {
+                                    try {
+                                        reminders().scheduled(result.dose)
+                                        "Schedule resumed."
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        MEDICATION_SAVED_REMINDER_PENDING
+                                    }
+                                }
+                                is MedicationRepository.ResumeResult.Blocked -> when (result.reason) {
+                                    MedicationRepository.ResumeBlocked.NO_FUTURE_DOSE -> "No future dose can be resumed. Review the prescription and record a new schedule if needed."
+                                    MedicationRepository.ResumeBlocked.REVIEW_REQUIRED -> "This schedule stays paused because it requires a new interaction review. Use Record medication to review a new schedule."
+                                    MedicationRepository.ResumeBlocked.NOT_PAUSED -> "This schedule is no longer paused."
+                                }
+                            }
+                        } catch (error: Exception) {
+                            failure(error, MEDICATION_UPDATE_FAILED)
+                        }
+                    }
+                }) { Text("Resume reminders") }
+            }
         } } }
     }
 }

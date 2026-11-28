@@ -208,7 +208,9 @@ internal class DoseInteractionChecks(
         return try {
             database.withTransaction {
                 val row = dao.byId(doseId)?.takeIf { it.kind == MedicationDoses.KIND } ?: return@withTransaction Result(State.GONE)
+                if (row.status == MedicationDoses.PAUSED_AFTER_RESTORE) return@withTransaction Result(State.NOT_REQUIRED)
                 val schedule = ReminderSchedule.decode(row.details) ?: return@withTransaction Result(State.MALFORMED)
+                if (schedule.restoredHistory) return@withTransaction Result(State.NOT_REQUIRED)
                 val state = schedule.doseCheck ?: if (row.status == MedicationDoses.RECORDED) DoseCheck.Pending else null
                 when {
                     state == null -> return@withTransaction Result(State.NOT_REQUIRED)

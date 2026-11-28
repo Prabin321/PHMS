@@ -37,6 +37,8 @@ import com.phms.app.backup.DriveBackupTransport
 import com.phms.app.backup.EncryptedBackupCodec
 import com.phms.app.backup.MaintenanceBackupStore
 import com.phms.app.backup.RemoteBackup
+import com.phms.app.backup.UnreadableBackupCategory
+import com.phms.app.backup.UnreadableBackupRecords
 import com.phms.app.data.PhmsDatabase
 import java.time.Instant
 import java.time.ZoneId
@@ -58,12 +60,18 @@ internal enum class CloudBackupFailure(val text: String) {
     DECRYPTION("Could not decrypt this backup with this installation’s key. Try another backup."),
     DRIVE("Could not complete the Google Drive request. Check your connection and try again."),
     SESSION("Your session ended. Sign in again."),
+    MEDICATION_RECORDS("Backup stopped: a medication record could not be read. Review Medication and try again, or contact support if the problem continues."),
+    CONTACT_RECORDS("Backup stopped: an emergency contact could not be read. Review Emergency Contacts and try again. Remove an unreadable entry only if you no longer need it."),
     UNEXPECTED("Could not complete the backup operation. Please try again.")
 }
 
 internal fun cloudBackupFailure(step: CloudBackupStep, error: Exception, sessionCurrent: Boolean): CloudBackupFailure {
     if (!sessionCurrent) return CloudBackupFailure.SESSION
     if (error is BackupAccountMismatch) return CloudBackupFailure.WRONG_ACCOUNT
+    if (error is UnreadableBackupRecords) return when (error.category) {
+        UnreadableBackupCategory.MEDICATION -> CloudBackupFailure.MEDICATION_RECORDS
+        UnreadableBackupCategory.EMERGENCY_CONTACTS -> CloudBackupFailure.CONTACT_RECORDS
+    }
     return when (step) {
         CloudBackupStep.ENCRYPT -> CloudBackupFailure.ENCRYPTION
         CloudBackupStep.DECRYPT -> when (error) {
@@ -170,7 +178,16 @@ internal fun CloudBackupScreen(
                             step = CloudBackupStep.DECRYPT
                             val decrypted = codec.decrypt(userId, ciphertext)
                             step = CloudBackupStep.RESTORE
-                            snapshot.restore(userId, decrypted, stillSignedIn)
+                            val removedDoses = snapshot.restore(userId, decrypted, stillSignedIn)
+                            if (removedDoses.isNotEmpty()) {
+                                // The transaction has committed. Only cancel old notification tags.
+                                try {
+                                    val notifier = MedicationReminders.notifier(context)
+                                    removedDoses.forEach(notifier::cancel)
+                                } catch (_: RuntimeException) {
+                                    // Restore is committed; ordinary reconciliation can retry cleanup.
+                                }
+                            }
                         }
                         message = "Backup restored successfully. Current PHMS records were replaced."
                         selected = null
@@ -249,9 +266,9 @@ internal fun CloudBackupScreen(
             title = { Text("Replace your records?") },
             text = {
                 Text(
-                    "Restore ${backupLabel(remote.indexOf(target), target)}? This will replace this account's currently " +
-                        "integrated Doctors, Medicine Types, Diet and Notes records. " +
-                        "Other accounts are not affected. This operation cannot be undone."
+                    "Restore ${backupLabel(remote.indexOf(target), target)}? Included records will be replaced. " +
+                        "Newer Vital Signs readings, medication schedules and Taken/Missed history, and Monitoring alerts (including unread alerts) may be permanently removed. " +
+                        "Pending emergency contact handoffs may also be cleared. Restored reminders stay paused."
                 )
             },
             confirmButton = {

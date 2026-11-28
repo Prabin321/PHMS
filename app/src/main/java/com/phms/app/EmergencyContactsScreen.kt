@@ -69,7 +69,11 @@ internal fun EmergencyContactsScreen(repository: DesigneeRepository, onExit: () 
     display.state.collectAsState(initial = null).value // Recompose only.
 
     if (!repository.isSessionCurrent()) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)
+                .phmsContentPanel().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Text(EMERGENCY_CONTACTS_TITLE, style = MaterialTheme.typography.headlineMedium)
             Text(CONTACT_SESSION_ENDED, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }

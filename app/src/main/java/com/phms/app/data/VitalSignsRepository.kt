@@ -4,7 +4,13 @@ import androidx.room.withTransaction
 import com.phms.app.session.SessionBinding
 import com.phms.app.session.SessionDisplay
 import com.phms.app.session.SessionSnapshot
+import com.phms.app.monitoring.EventDeliveryPlan
+import com.phms.app.monitoring.AuthorizedDesignees
+import com.phms.app.monitoring.DesigneeDirectory
+import com.phms.app.monitoring.MonitoringEvent
+import com.phms.app.monitoring.MonitoringEventWriter
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * Vital Signs data access for one interactive login session (VIT-001 to VIT-004, MON-004).
@@ -32,7 +38,9 @@ import kotlinx.coroutines.flow.Flow
  */
 internal class VitalSignsRepository(
     private val database: PhmsDatabase,
-    private val session: SessionBinding
+    private val session: SessionBinding,
+    /** Designee Stage 3: emergency contacts are resolved inside the reading's transaction. */
+    private val designees: DesigneeDirectory = RoomDesigneeDirectory(database)
 ) {
     /** The signed-in account this repository reads and writes for. */
     val userId = session.userId
@@ -54,6 +62,10 @@ internal class VitalSignsRepository(
         session.observe(readings.observeForUserByType(userId, type))
 
     fun observeLimits(): Flow<SessionSnapshot<List<VitalLimitEntity>>> = session.observe(limits.observeForUser(userId))
+
+    /** One owner-scoped snapshot for an explicit search, in the same order as the readings screen. */
+    suspend fun readingsForSearch(): List<VitalSignEntity> =
+        authorizedRead { readings.observeForUser(userId).first() }
 
     /**
      * A consumer for this repository's session: run `display.collectFrom(observeReadings())`, read
@@ -104,6 +116,13 @@ internal class VitalSignsRepository(
         suspend fun update(
             id: Long, value1: Double, value2: Double?, unit: String, recordedAt: Long, updatedAt: Long, outOfLimit: Boolean
         ): Boolean
+
+        /**
+         * MON-004 writer bound to this same transaction (proposed Room v10): records an event and
+         * its initial deliveries so they commit or roll back with the reading. Same guards as every
+         * other operation here.
+         */
+        val monitoring: MonitoringEventWriter
     }
 
     /**
@@ -145,6 +164,32 @@ internal class VitalSignsRepository(
         ): Boolean {
             guard()
             return readings.updateReading(id, userId, value1, value2, unit, recordedAt, updatedAt, outOfLimit) == 1
+        }
+
+        override val monitoring: MonitoringEventWriter = object : MonitoringEventWriter {
+            override val ownerId: Long get() = userId
+
+            /**
+             * Insert-or-ignore on the (owner, event key) unique index is the deduplication
+             * authority; deliveries are inserted only with a newly inserted alert. Any failure
+             * propagates and rolls back the whole transaction, reading included.
+             */
+            override suspend fun record(plan: EventDeliveryPlan): MonitoringEventWriter.RecordResult {
+                guard()
+                require(plan.event.userId == userId) { "Event belongs to another account" }
+                val result = MonitoringRecorder.recordInTransaction(database, plan)
+                guard()
+                return result
+            }
+
+            /** The owner's eligible designees for [event], read inside this transaction (session-checked before and after). */
+            override suspend fun designeesFor(event: MonitoringEvent): AuthorizedDesignees {
+                guard()
+                require(event.userId == userId) { "Event belongs to another account" }
+                val resolved = AuthorizedDesignees.resolve(designees, event)
+                guard()
+                return resolved
+            }
         }
     }
 

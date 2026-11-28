@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Internal snapshot for every user-owned record type presently deployed in Room v8.
+ * Version 3 snapshot of the integrated Room v11 account-owned records.
  * No credentials or verifier material. Cloud transport must encrypt with
  * EncryptedBackupCodec BEFORE transmitting, verify upload and authenticate
  * the downloaded envelope BEFORE passing decoded bytes to restore().
@@ -62,6 +62,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
                     weights.forEach { w -> put(JSONObject().put("day", w.day)
                         .put("kilograms", w.kilograms)) }
                 })
+                .put("roomV11", ExpandedBackupRows.capture(database, userId))
                 .put("notes", JSONArray().apply {
                     notes.forEach { n ->
                         val detail = health.details(n.id)
@@ -89,8 +90,10 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
         require(root.getString("format") == FORMAT && root.getInt("version") == VERSION) {
             "Unrecognized or incompatible backup version"
         }
-        require(root.getLong("ownerId") == userId) { "Backup belongs to another account" }
+        if (root.getLong("ownerId") != userId) throw BackupAccountMismatch()
         val loginKey = root.getString("ownerLoginKey")
+        // Refuse older incomplete archives: restoring them would silently lose v9-v11 health data.
+        val expanded = ExpandedBackupRows.validated(root.getJSONObject("roomV11"), userId)
 
         fun array(name: String): JSONArray = root.getJSONArray(name).also {
             require(it.length() <= MAX_ROWS) { "Too many rows in $name" }
@@ -194,7 +197,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
         database.withTransaction {
             check(stillActive()) { "Session ended" }
             val account = database.userDao().findById(userId) ?: error("Account unavailable")
-            require(account.loginIdKey == loginKey) { "Account identity mismatch" }
+            if (account.loginIdKey != loginKey) throw BackupAccountMismatch()
             for (type in types) {
                 require(!database.medicineTypeDao().hasSharedName(type.normalizedName)) {
                     "Medicine type conflicts with shared catalog"
@@ -203,6 +206,9 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
 
             val health = database.healthRecordsDao()
             // Explicit child removal before parent deletion keeps FKs valid.
+            // Delete/restore new tables in the same transaction as the original data.
+            // Their row ids are preserved for monitoring and medication references.
+            expanded.replace(database, userId)
             health.deleteOwnedNotes(userId)
             health.deleteOwnedFood(userId)
             health.deleteOwnedPlans(userId)
@@ -225,7 +231,7 @@ internal class MaintenanceBackupStore(private val database: PhmsDatabase) {
 
     private companion object {
         const val FORMAT = "PHMS-MAINTENANCE"
-        const val VERSION = 2
+        const val VERSION = 3
         const val MAX_ROWS = 100_000
         const val MAX_BYTES = 32 * 1024 * 1024
         const val MAX_FIELDS_CHARS = 250_000

@@ -38,10 +38,10 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 | SRCH-002 | No Results | [ ] | [ ] | |
 | SRCH-003 | Last and Next Doctor Appointment | [ ] | [ ] | |
 | SRCH-004 | Medication History | [ ] | [ ] | |
-| MON-001 | Check Medication Time | [ ] | [ ] | |
-| MON-002 | Life-Threatening Conflict Alert | [ ] | [ ] | |
-| MON-003 | Medicine Not Consumed | [ ] | [ ] | |
-| MON-004 | Check Vital Limits | [ ] | [ ] | |
+| MON-001 | Check Medication Time | [ ] | [ ] | Sabik Ghimire |
+| MON-002 | Life-Threatening Conflict Alert | [ ] | [ ] | Sabik Ghimire |
+| MON-003 | Medicine Not Consumed | [ ] | [ ] | Sabik Ghimire |
+| MON-004 | Check Vital Limits | [ ] | [ ] | Sabik Ghimire |
 | COMM-001 | Send Message to Doctor | [ ] | [ ] | |
 | COMM-002 | Receive Reply from Doctor | [ ] | [ ] | |
 | COMM-003 | Send Text Message | [ ] | [ ] | |
@@ -58,7 +58,20 @@ Source: SRA Increment 2, Version 1.0 (10/29/2026). Requirements are frozen once 
 **Vital Signs status (2026-11-26, `feature/vital-signs-ui`, not yet merged; revised after independent review).**
 - **VIT-001 to VIT-003:** Built is ticked because they are implemented, including unit entry and correction limited to the one documented unit per type (see `engineering.md`, "Unit policy"), and their automated JVM, Room and Compose tests pass on the emulator.
 - **VIT-004:** not ticked. Limit checking, default and customizable limits, and the out-of-limit user notice are implemented and tested, but its post-condition "triggers a Monitoring alert (MON-004)" only reaches a handoff interface until Monitoring exists.
-- **Tested** stays unticked for all four until the team's formal Test Plan is executed. See `engineering.md`, "Vital Signs module, VIT-001 to VIT-004".
+- **Tested** stays unticked for all four until the team's formal Test Plan is executed.
+
+**Monitoring status (`feature/monitoring`, Phase 1).** MON-001 to MON-004 are **not built**, and no alert delivery is operational. Only pure Kotlin domain groundwork exists, tested on the JVM: id-based event identity, deduplication and retry rules, generic notification text, a persistence contract that no code implements yet, and an interaction-matching abstraction with no data. Phase 2A (`feature/monitoring-phase2`) adds pure MON-004 alert-state, delivery-state, presentation and recording logic, plus a standalone Alerts list component, none of it wired into the app. Persistence, background work, notifications, and Medication (stable medication ids from Mark) and Communication integration are planned. Phase 2B (`feature/monitoring-room-v10`, **proposed, unmerged Room v10**) records MON-004 alerts durably in the reading's transaction and shows them on an Alerts screen; designee delivery and device notifications are still missing, so MON-004 stays unticked. Its delivery queue (ownership derived from the parent alert, quarantine of malformed rows, lease checks) has no worker yet, and an install-over upgrade from the real v9 app is recorded in `docs/verification/v9-to-v10-upgrade/`; version 10 remains provisional. Phase 2C (`feature/monitoring-notifications`) adds best-effort owner-local device notifications through WorkManager: generic text only, offered only for alerts detected within the last 24 hours, with the Android 13+ permission requested from the Alerts screen and no timing or visibility guarantee. Designee delivery through Communication is still missing, so MON-004 stays unticked; MON-001 to MON-003 are not built. See `engineering.md`, "Monitoring Phase 1", "Monitoring Phase 2A", "Monitoring Phase 2B" and "Monitoring Phase 2C". See `engineering.md`, "Vital Signs module, VIT-001 to VIT-004".
+
+**Integration status (`integration/monitoring-medication`, Monitoring + Mark's Medication and Communication, proposed Room v11).** None of MED-001 to MED-005, MON-001 to MON-004 or COMM-001 to COMM-005 is ticked.
+- **Medication:** doses can be recorded, reminded (up to 5 reminders accepted by Android, persisted, re-armed from the database) and marked taken or missed. A dose whose reminders could not be delivered becomes "overdue", not missed (MED-005 requires a reminder that "was sent and not answered"). A missed dose records a MON-003 alert atomically with its status, shown in Alerts and notified to the owner on a best-effort basis. Interaction checking uses demonstration data only (see the drug-interactions note below). Designees are never notified (MON-002, MON-003, MON-004).
+- **Drug interactions (`feature/drug-interactions-stage2`):** a demonstration-only interaction check ("PHMS demo interactions v1", the four example pairs of `engineering.md` §3.2, not a medical reference) now runs when a medicine is scheduled and at each dose time. Listed pairs need a provisional Verify, which acknowledges a demo warning and is not medical clearance. Life-threatening demo pairs are recorded as Monitoring alerts and notified to the owner on a best-effort basis. MED-002, MON-001 and MON-002 remain **unticked**: the Verify policy and data source await team approval, and designees are never notified.
+- **Transcription note:** the 10/29/2026 SRA document words MON-002 as "notifies the individual **or** designees"; this file's MON-002 section says "user and designees". The team must confirm which wording governs.
+- **Communication:** only opens the device's e-mail, SMS or phone app; nothing is sent automatically or confirmed, so the "sent" and "delivered" post-conditions of COMM-001 and COMM-005 are not met. Doctors are not designated emergency contacts, and no opt-in exists.
+- **Designee delivery, Stage 1 (`feature/designee-delivery`):** planning and handoff logic only, with no contact storage and no caller. Contacts get per-channel consent, revocation, an owner check and no backfill, and a user-initiated handoff opens the device's SMS or e-mail app (SRA device-app constraint), recorded as "handed off", never sent or delivered. COMM-005 and the designee parts of MON-002 to MON-004 stay **unticked**. See `engineering.md`, "Designee Delivery Stage 1".
+- **Designee delivery, Stage 2:** emergency contacts can now be added, edited, revoked and deleted (Emergency Contacts screen; Room v11 `care_records`, no schema change). No alert is delivered or handed off to them yet, so COMM-003 (emergency contacts), COMM-005 and the designee parts of MON-002 to MON-004 stay **unticked**. See `engineering.md`, "Designee Delivery Stage 2".
+- **Designee delivery, Stage 3:** vital out-of-limit, unanswered-reminder missed-dose and life-threatening demo conflict alerts now also create PENDING designee rows in the Monitoring outbox for consented contacts. Nothing is opened, sent or delivered yet, so COMM-005 and MON-002 to MON-004 stay **unticked**. See `engineering.md`, "Designee Delivery Stage 3".
+- **Designee delivery, Stage 4:** the Alerts screen lists those handoffs and, on the owner's tap, opens the device's own messaging or email app with the recipient and a generic message filled in (the SRA's emulator demonstration), recorded only as "handed off". PHMS never sends anything and cannot confirm delivery, so COMM-005 and the designee parts of MON-002 to MON-004 stay **unticked**. See `engineering.md`, "Designee Delivery Stage 4".
+- See `engineering.md`, "Integration: Monitoring with Medication and Communication".
 
 ---
 

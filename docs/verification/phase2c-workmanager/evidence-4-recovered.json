@@ -1,0 +1,6 @@
+{
+  "delivery": "COMPLETED generation=2 outcome=POSTED_LOCALLY",
+  "availability": "AVAILABLE",
+  "notificationShown": true,
+  "periodicWork": "ENQUEUED every 15 min"
+}

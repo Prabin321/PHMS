@@ -1,0 +1,9 @@
+{
+  "delivery": "COMPLETED generation=2 outcome=POSTED_LOCALLY",
+  "recoveredAsGeneration": 2,
+  "notificationTag": "phms-monitoring:<delivery id>",
+  "notificationTextGeneric": true,
+  "accountDeletedThenNotificationsCancelled": 1,
+  "notificationShownAfterDeletion": false,
+  "result": "all assertions passed"
+}

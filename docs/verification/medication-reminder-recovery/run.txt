@@ -1,0 +1,66 @@
+$ adb install <app-debug.apk>; adb install <app-debug-androidTest.apk>; adb shell pm grant com.phms.app android.permission.POST_NOTIFICATIONS
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+
+## 1. a dose is committed (about 90 s ahead) and the process ends before any alarm is armed
+$ adb shell am instrument -w -e phmsMedicationRecovery populate -e class com.phms.app.manual.MedicationRecoveryFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.MedicationRecoveryFixture:
+com.phms.app.manual.MedicationRecoveryFixture:.
+
+Time: 1.919
+
+OK (2 tests)
+
+pending PHMS reminder alarms: 0
+
+## 2. the app starts: startup reconciliation re-arms the dose from Room
+$ adb shell am start -W -n com.phms.app/.MainActivity; adb shell input keyevent KEYCODE_HOME
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.phms.app/.MainActivity
+TotalTime: 3306
+WaitTime: 3310
+Complete
+pending PHMS reminder alarms: 1
+
+## 3. started again: still exactly one alarm (idempotent)
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: UNKNOWN (0)
+Activity: com.phms.app/.MainActivity
+WaitTime: 373
+Complete
+pending PHMS reminder alarms: 1
+
+## 4. force-stop (Android removes the app's alarms), then a new start recovers it again
+$ adb shell am force-stop com.phms.app
+pending PHMS reminder alarms after force-stop: 0
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.phms.app/.MainActivity
+TotalTime: 4947
+WaitTime: 4983
+Complete
+pending PHMS reminder alarms: 1
+
+## 5. waiting for the dose time: the real alarm fires and the reminder is posted (app in background)
+PHMS reminder notifications shown: 1
+$ adb shell am instrument -w -e phmsMedicationRecovery check -e label 5-reminded -e class com.phms.app.manual.MedicationRecoveryFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.MedicationRecoveryFixture:.
+
+Time: 0.062
+
+OK (2 tests)
+
+pending PHMS reminder alarms (next reminder armed): 1
+
+## cleanup
+Success
+Success

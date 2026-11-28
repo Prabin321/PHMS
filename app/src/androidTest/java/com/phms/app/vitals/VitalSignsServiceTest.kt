@@ -465,19 +465,30 @@ class VitalSignsServiceTest {
         onSql = { sql -> if (sql.startsWith("INSERT OR ABORT INTO `vital_signs`")) { onSql = null; signed.session.logout() } }
         assertEquals(VitalSaveResult.SessionEnded, signed.service.record(reading(VitalType.HEART_RATE, "140")))
         assertTrue(db.vitalSignDao().observeForUser(alice).first().isEmpty())
+        assertTrue(db.monitoringDao().alerts(alice).isEmpty()) // No alert without the reading.
         assertTrue(events.isEmpty())
 
         // Logout at the outer commit (after the final check): authorized, committed, reported once.
         val again = signIn(alice)
+        // The reading's transaction now also contains the MON-004 alert inserts (their own nested
+        // transactions), so track nesting depth on the writing thread and log out on the outer END.
+        // Observed order on the writing thread: outer BEGIN, the insert's BEGIN, INSERT, ... so the
+        // depth is 2 at the reading's INSERT. Room's invalidation tracker uses other threads.
         var writer: Thread? = null
-        var ends = 0
+        var depth = 0
         onSql = { sql ->
-            if (sql.startsWith("INSERT OR ABORT INTO `vital_signs`")) writer = Thread.currentThread()
-            else if (writer === Thread.currentThread() && sql == "END TRANSACTION" && ++ends == 2) { onSql = null; again.session.logout() }
+            val thread = Thread.currentThread()
+            when {
+                sql.startsWith("INSERT OR ABORT INTO `vital_signs`") && writer == null -> { writer = thread; depth = 2 }
+                writer !== thread -> Unit
+                sql.startsWith("BEGIN") -> depth++
+                sql == "END TRANSACTION" && --depth == 0 -> { onSql = null; again.session.logout() }
+            }
         }
         val result = again.service.record(reading(VitalType.HEART_RATE, "140"))
         assertTrue(result is VitalSaveResult.Saved)
         assertEquals(alice, db.vitalSignDao().observeForUser(alice).first().single().userId)
+        assertEquals(1, db.monitoringDao().alerts(alice).size) // The alert committed with the reading.
         assertEquals(1, events.size)
         assertEquals(VitalSaveResult.SessionEnded, again.service.record(reading(VitalType.HEART_RATE, "80")))
     }

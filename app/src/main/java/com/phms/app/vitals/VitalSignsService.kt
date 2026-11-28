@@ -4,27 +4,25 @@ import android.database.sqlite.SQLiteException
 import com.phms.app.data.VitalLimitEntity
 import com.phms.app.data.VitalSignEntity
 import com.phms.app.data.VitalSignsRepository
+import com.phms.app.monitoring.Mon004Recording
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 
 /**
- * MON-004 handoff (interface only; Monitoring is not implemented). Called after the reading's
- * transaction has committed, when a reading enters the out-of-limit state (VIT-004).
- *
- * Requirements for the MON-004 implementation are in docs/engineering.md ("MON-004 interface").
- * In short: identify an event by ([VitalOutOfLimitEvent.readingId], [VitalOutOfLimitEvent.revision]),
- * persist it owner-scoped and idempotently, never throw, and retry delivery on its own.
- * This in-process callback is not durable: an event is lost if the process dies between the
- * commit and the callback. Durable delivery needs the v10 `alerts` table written in the same
- * transaction as the reading.
+ * Post-commit notice that a reading entered the out-of-limit state (VIT-004). The MON-004 alert
+ * itself is already durable: it is recorded inside the reading's transaction
+ * ([com.phms.app.monitoring.Mon004Recording], proposed Room v10). This callback runs only after
+ * that transaction has committed and is only a wake-up for the delivery worker
+ * (`MonitoringWork.wakeUpHandoff`); losing it never loses an alert, because periodic work recovers.
+ * It must not throw and must not pass the event's contents anywhere.
  */
 internal fun interface VitalAlertHandoff {
     fun onOutOfLimit(event: VitalOutOfLimitEvent)
 
     companion object {
-        /** Until Monitoring (MON-004) is integrated: nothing is persisted or sent. */
-        val NotIntegrated = VitalAlertHandoff { }
+        /** No wake-up (tests, previews): pending deliveries wait in the database for the periodic run. */
+        val NoDeliveryWorker = VitalAlertHandoff { }
     }
 }
 
@@ -149,7 +147,10 @@ internal class VitalSignsService(
                             updatedAt = 0, outOfLimit = out
                         )
                     )
-                    VitalSaveResult.Saved(id, out, limits, reading)
+                    val result = VitalSaveResult.Saved(id, out, limits, reading)
+                    // MON-004: durable alert in this same transaction (rolls back with the reading).
+                    if (out) Mon004Recording.recordInTransaction(monitoring, outOfLimitEvent(result, revision = 0), nowMillis())
+                    result
                 }
                 if (saved.outOfLimit) notify(saved, revision = 0)
                 saved
@@ -205,7 +206,13 @@ internal class VitalSignsService(
                     if (!update(readingId, reading.value1, reading.value2, reading.unit, reading.recordedAt, revision, out)) {
                         Edit.Done(VitalSaveResult.NotFound)
                     } else {
-                        Edit.Changed(VitalSaveResult.Saved(readingId, out, limits, reading), revision, out && !existing.outOfLimit)
+                        val result = VitalSaveResult.Saved(readingId, out, limits, reading)
+                        val entersOutOfLimit = out && !existing.outOfLimit
+                        // MON-004: only an in→out transition records an alert, in this same transaction.
+                        if (entersOutOfLimit) {
+                            Mon004Recording.recordInTransaction(monitoring, outOfLimitEvent(result, revision), nowMillis())
+                        }
+                        Edit.Changed(result, revision, entersOutOfLimit)
                     }
                 }
             }
@@ -252,17 +259,20 @@ internal class VitalSignsService(
         if (stored == null) EffectiveLimits(type, type.defaultLimits, customized = false)
         else EffectiveLimits(type, stored.toLimits(type), customized = true)
 
-    private fun notify(saved: VitalSaveResult.Saved, revision: Long) {
+    private fun outOfLimitEvent(saved: VitalSaveResult.Saved, revision: Long): VitalOutOfLimitEvent {
         val reading = saved.reading
+        return VitalOutOfLimitEvent(
+            repository.userId, saved.readingId, revision, reading.type, reading.value1, reading.value2,
+            reading.unit, reading.recordedAt, saved.limits
+        )
+    }
+
+    /** Post-commit wake-up only; the alert is already committed with the reading. */
+    private fun notify(saved: VitalSaveResult.Saved, revision: Long) {
         try {
-            handoff.onOutOfLimit(
-                VitalOutOfLimitEvent(
-                    repository.userId, saved.readingId, revision, reading.type, reading.value1, reading.value2,
-                    reading.unit, reading.recordedAt, saved.limits
-                )
-            )
+            handoff.onOutOfLimit(outOfLimitEvent(saved, revision))
         } catch (_: RuntimeException) {
-            // The reading is already committed; a Monitoring failure must not undo or hide it.
+            // The reading and its alert are committed; a wake-up failure must not undo or hide them.
         }
     }
 
@@ -274,6 +284,8 @@ internal class VitalSignsService(
         VitalSaveResult.SessionEnded
     } catch (_: SQLiteException) {
         VitalSaveResult.Failed
+    } catch (_: com.phms.app.monitoring.MonitoringStorageUnavailable) {
+        VitalSaveResult.Failed // Designee lookup failed inside the reading's transaction: nothing was saved.
     }
 
     private suspend fun guardedLimits(block: suspend () -> VitalLimitsSaveResult): VitalLimitsSaveResult = try {

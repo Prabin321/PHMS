@@ -1,0 +1,14 @@
+date: 2026-11-27T02:20:07Z
+device: sdk_gphone16k_arm64, API 37
+baseline commit: 5a8158019db54d58c9b70f9138a4677f5a7ff6c5
+baseline app/src/main content sha1 (git archive): 1a6ce7179cf4d2aeb01432425e07ac57906b081f
+build tree app/src/main content sha1:           1a6ce7179cf4d2aeb01432425e07ac57906b081f
+build tree androidTest files: app/src/androidTest/java/com/phms/app/upgrade/UpgradeFixturePopulateTest.kt app/src/androidTest/java/com/phms/app/upgrade/UpgradeV9PopulateTest.kt
+9.json after building 5a81580 byte-identical to committed 9.json: yes
+baseline has 10.json: no
+9.json identityHash: cbe9256e3b47e4dff548b7ebe481dd9a
+10.json identityHash (proposed): 86cc165fcb9128ede5e2279f137cb260
+v9 app APK sha256: 50206cc7ae8d67cc11a9505c8ef731c229f5aaec89596e88652f391e73a11dfa
+v10 app APK sha256: c6a07b40f275908a677f58c4f8ad3284b3769bd99b0498e30e8fc936b1eb38ce
+v10 working tree: uncommitted changes on feature/monitoring-room-v10 over 5a8158019db54d58c9b70f9138a4677f5a7ff6c5
+com.phms.app installed before run: no

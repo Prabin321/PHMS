@@ -5,8 +5,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import com.phms.app.data.VitalSignsRepository
+import com.phms.app.session.SessionBinding
+import com.phms.app.session.SessionDisplay
+import com.phms.app.session.SessionSnapshot
+import com.phms.app.vitals.VitalType
+import com.phms.app.vitals.toInput
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 data class SearchResult(val title: String, val description: String)
 data class DoctorVisit(val doctor: String, val date: LocalDate)
@@ -24,8 +31,35 @@ enum class SearchCategory(val label: String) {
     APPOINTMENTS("Appointments"), LAST_VISIT("Last doctor appointment"), NEXT_VISIT("Next doctor appointment")
 }
 
-internal class SearchService(private val store: HealthStore, private val team: TeamSearchSource?) {
-    fun find(userId: String, query: String, category: SearchCategory): List<SearchResult>? {
+internal class VitalSignsSearchSource(
+    private val repository: VitalSignsRepository,
+    private val zone: () -> ZoneId = ZoneId::systemDefault
+) {
+    suspend fun results(userId: String): List<SearchResult> {
+        require(userId == repository.userId.toString()) { "Search belongs to another account" }
+        val readings = repository.readingsForSearch()
+        val localZone = zone()
+        val results = readings.mapNotNull { reading ->
+            val type = VitalType.fromCode(reading.type) ?: return@mapNotNull null
+            if (!reading.value1.isFinite() || reading.value2?.isFinite() == false) return@mapNotNull null
+            val entry = reading.toInput(localZone)
+            val measurement = if (type.hasSecondValue && entry.value2.isNotEmpty()) {
+                "${entry.value1}/${entry.value2}"
+            } else entry.value1
+            SearchResult(type.label, "${entry.date} ${entry.time} · $measurement ${entry.unit}")
+        }
+        check(repository.isSessionCurrent()) { "Session ended or changed" }
+        return results
+    }
+}
+
+internal class SearchService(
+    private val store: HealthStore,
+    private val team: TeamSearchSource?,
+    private val medicationHistory: ((String) -> List<TakenDose>)? = null,
+    private val vitalSigns: (suspend (String) -> List<SearchResult>)? = null
+) {
+    suspend fun find(userId: String, query: String, category: SearchCategory): List<SearchResult>? {
         val records = when (category) {
             SearchCategory.DIET -> store.foods(userId).map {
                 SearchResult(it.name, "${it.day} · ${it.calories} kcal · ${it.dietType}")
@@ -39,8 +73,8 @@ internal class SearchService(private val store: HealthStore, private val team: T
                     .plus(note.fields.values).filter { it.isNotBlank() }.joinToString(" · ")
                 SearchResult(note.title, description)
             }
-            SearchCategory.VITALS -> team?.vitalSigns(userId) ?: return null
-            SearchCategory.MEDICINES -> team?.takenDoses(userId)?.sortedByDescending { it.takenAt }?.map {
+            SearchCategory.VITALS -> (vitalSigns?.invoke(userId) ?: team?.vitalSigns(userId)) ?: return null
+            SearchCategory.MEDICINES -> (medicationHistory?.invoke(userId) ?: team?.takenDoses(userId))?.sortedByDescending { it.takenAt }?.map {
                 SearchResult(it.medicine, "Taken ${it.takenAt.toLocalDate()} at ${it.takenAt.toLocalTime()}")
             } ?: return null
             SearchCategory.APPOINTMENTS, SearchCategory.LAST_VISIT, SearchCategory.NEXT_VISIT -> {
@@ -62,21 +96,32 @@ internal class SearchService(private val store: HealthStore, private val team: T
 }
 
 @Composable
-internal fun SearchScreen(service: SearchService, userId: String, onExit: () -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(SearchCategory.DIET) }
-    var results by remember { mutableStateOf<List<SearchResult>?>(null) }
-    var searched by remember { mutableStateOf(false) }
+internal fun SearchScreen(service: SearchService, session: SessionBinding, onExit: () -> Unit) {
+    val display = remember(session) { SessionDisplay<SearchResponse>(session, SearchResponse.Idle) }
+    display.state.collectAsState(initial = null).value // Redraw only. Read results from displayed().
+    var sessionEnded by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, display) {
+        session.awaitEnd()
+        display.clear()
+        sessionEnded = true
+    }
+    var query by remember(session) { mutableStateOf("") }
+    var category by remember(session) { mutableStateOf(SearchCategory.DIET) }
     val task = rememberScreenTask()
-    BackHandler(enabled = !task.busy) { onExit() }
+    BackHandler(enabled = !task.busy || sessionEnded) { onExit() }
 
     FeaturePage {
         Heading("Search")
-        TextButton(onClick = onExit, enabled = !task.busy) { Text("Exit screen") }
+        val current = !sessionEnded && session.isCurrent()
+        TextButton(onClick = onExit, enabled = !task.busy || !current) { Text("Exit screen") }
+        if (!current) {
+            Text("Your session ended. Please sign in again.")
+            return@FeaturePage
+        }
         Choice("Category", category, SearchCategory.entries, { it.label }) {
             if (!task.busy) {
                 category = it
-                searched = false
+                display.clear()
             }
         }
         val isVisitLookup = category == SearchCategory.LAST_VISIT || category == SearchCategory.NEXT_VISIT
@@ -84,26 +129,30 @@ internal fun SearchScreen(service: SearchService, userId: String, onExit: () -> 
             Field("Keyword (optional)", query) {
                 if (!task.busy) {
                     query = it
-                    searched = false
+                    display.clear()
                 }
             }
         }
         FormButtons("Search", task.busy, {
             val selected = category
             val text = if (isVisitLookup) "" else query
-            searched = false
-            task.run({ service.find(userId, text, selected) }) {
-                results = it
-                searched = true
+            display.clear()
+            task.run({
+                session.requireCurrent()
+                val results = service.find(session.userId.toString(), text, selected)
+                session.requireCurrent()
+                SessionSnapshot(session, SearchResponse.Completed(results))
+            }) {
+                display.accept(it)
             }
         }, {
             query = ""
-            results = null
-            searched = false
+            display.clear()
         })
         if (task.error.isNotEmpty()) Text(task.error)
-        if (searched) {
-            val matches = results
+        val response = display.displayed()
+        if (response is SearchResponse.Completed) {
+            val matches = response.results
             when {
                 matches == null -> Text("This category requires the team's record provider.")
                 matches.isEmpty() -> Text("No results found")
@@ -115,4 +164,9 @@ internal fun SearchScreen(service: SearchService, userId: String, onExit: () -> 
             }
         }
     }
+}
+
+private sealed interface SearchResponse {
+    data object Idle : SearchResponse
+    data class Completed(val results: List<SearchResult>?) : SearchResponse
 }

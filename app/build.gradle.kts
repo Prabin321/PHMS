@@ -79,4 +79,8 @@ dependencies {
     // Room database tests
     androidTestImplementation(libs.androidx.room.testing)
 
+    // Monitoring Phase 2C: background owner-notification delivery (approved for this phase)
+    implementation(libs.androidx.work.runtime.ktx)
+    androidTestImplementation(libs.androidx.work.testing)
+
 }

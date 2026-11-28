@@ -1,0 +1,5 @@
+date: 2026-11-27T03:22:27Z
+device: sdk_gphone16k_arm64, API 37
+branch: feature/monitoring-notifications, uncommitted changes over f0a23e4ffa86caac15941fabb29ca439f6e4da3a
+app APK sha256: 57fa06292f10513c9cc834b2831b11e4f8546c6f4fc34e9db71ce283b63f3739
+com.phms.app installed before run: no

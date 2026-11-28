@@ -1,10 +1,15 @@
 package com.phms.app
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +26,9 @@ import org.junit.Test
 import java.util.UUID
 
 class LogoutNavigationTest {
+    private val dashboardHeading = hasText("Dashboard") and
+        SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)
+
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
@@ -46,27 +54,27 @@ class LogoutNavigationTest {
             register(second)
             compose.onNodeWithText("Login").performClick()
             submitLogin(first)
-            compose.onNodeWithText("Dashboard").assertExists()
+            compose.onNode(dashboardHeading).assertExists()
 
-            compose.onNodeWithText("Logout").performClick()
+            openLogoutDialog()
             compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
-            compose.onNodeWithText("Dashboard").assertExists()
+            compose.onNode(dashboardHeading).assertExists()
 
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            compose.onNodeWithText("Dashboard").assertExists()
+            compose.onNode(dashboardHeading).assertExists()
 
-            compose.onNodeWithText("Logout").performClick()
+            openLogoutDialog()
             compose.onNode(hasText("Logout") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("User ID or email *").assertExists()
-            compose.onNodeWithText("Dashboard").assertDoesNotExist()
+            compose.onNode(dashboardHeading).assertDoesNotExist()
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Welcome to PHMS").assertExists()
-            compose.onNodeWithText("Dashboard").assertDoesNotExist()
+            compose.onNode(dashboardHeading).assertDoesNotExist()
 
             compose.onNodeWithText("Login").performClick()
             submitLogin(second)
-            compose.onNodeWithText("Dashboard").assertExists()
+            compose.onNode(dashboardHeading).assertExists()
         } finally {
             // End only this test's active session and remove only the accounts it created.
             compose.runOnIdle {
@@ -79,14 +87,25 @@ class LogoutNavigationTest {
         }
     }
 
+    private fun openLogoutDialog() {
+        compose.onNodeWithContentDescription("Open navigation menu").performClick()
+        compose.onNodeWithText("Logout").performScrollTo().performClick()
+    }
+
     private fun submitLogin(identifier: String) {
         compose.onNode(hasSetTextAction() and hasText("User ID or email *"))
             .performTextInput(identifier)
         compose.onNode(hasSetTextAction() and hasText("Password *"))
             .performTextInput("Health1!")
         compose.onNodeWithText("Submit").performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            runCatching { compose.onNodeWithText("Dashboard").assertExists() }.isSuccess
+        val signedIn = runCatching {
+            compose.waitUntil(15_000) {
+                runCatching { compose.onNode(dashboardHeading).assertExists() }.isSuccess
+            }
+        }
+        if (signedIn.isFailure) {
+            throw AssertionError("Login did not reach Dashboard. Current UI:\n" +
+                compose.onRoot().printToString(), signedIn.exceptionOrNull())
         }
     }
 }

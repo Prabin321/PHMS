@@ -396,7 +396,9 @@ Every protected Compose route (including Dashboard and health records) must chec
 - Priority buttons clamp to 1 to 5.
 
 ### 5.6 Search (SRCH-001 to SRCH-004)
-- Category spinner: Vital Signs, Medication, Diet, Notes, Appointments. Each runs a `LIKE '%keyword%'` query on that category's text fields, **filtered by `userId`**.
+- Category spinner: Vital Signs, Medication history, Diet, Notes and Appointments. Search matches the trimmed keyword as a case-insensitive literal substring of the result title or description. A blank keyword lists that category's available records.
+- Vital Signs Search takes a one-time read from the current login's Vital Signs repository using the owner-scoped Room query. It displays blood pressure (both values), glucose level, cholesterol and heart rate with stored units and the reading's local date and time in `yyyy-MM-dd HH:mm` format, matching the Vital Signs card. Results are newest first with descending row ID for ties. The rendered type, full timestamp, values and unit are searchable. Search results are session-tagged and removed when that login ends or expires.
+- Diet, Notes and taken Medication retain their existing providers. Appointments and the last/next appointment lookups have no production provider, so SRCH-001 remains partial.
 - Empty result shows "No results found" and keeps the form (SRCH-002).
 - Quick actions: last appointment (`dateTime < now ORDER BY dateTime DESC LIMIT 1`), next appointment (`dateTime >= now ORDER BY dateTime ASC LIMIT 1`), medication history (all `dose_events` joined to medicine names, newest first). **SRCH-003 precondition uses appointments entered during REG-001 registration or maintained through DM-003, not REG-004 (Logout).**
 
@@ -742,3 +744,1217 @@ Requirements for the MON-004 implementation (Sabik):
 - Prabin / Data Maintenance: include `vital_signs` and `vital_limits` in `MaintenanceBackupStore` (snapshot version bump), DM-006 export and the Search `TeamSearchSource`.
 - Monitoring: MON-004 as above.
 - Communication: COMM-005 `AlertSender`.
+
+## Monitoring Phase 1, MON-001 to MON-004 (`feature/monitoring`, from `d288d98`)
+
+**Status.** Phase 1 is **pure Kotlin domain groundwork** only, in `com.phms.app.monitoring`. **No MON requirement is implemented, and no delivery is operational.** There is no Room table, migration, WorkManager, notification, manifest permission, `AlertSender` or Medication or Communication integration. The production Vital Signs handoff is still `VitalAlertHandoff.NotIntegrated` (no second no-op was added), and the Vital Signs UI and service are unchanged. Revised after an independent review the same day.
+
+**Persistable event rule.** A `MonitoringEvent` contains only:
+- the owner id;
+- opaque record ids;
+- two timestamps;
+- structured source provenance;
+- structured classifications.
+
+It never contains measured values, units, limits, medicine names, interaction descriptions or any other free text. Event keys are built from ids only.
+
+**Implemented (pure, JVM-tested):**
+- `MonitoringEvents.kt`:
+  - `AlertType`.
+  - `AlertBasis`: configured limit exceeded; dose recorded missed; `SourceClassification` (source ref + bounded entry id + the source's own life-threatening flag).
+  - `AlertUrgency`: engineering delivery priority, **not** clinical severity. URGENT only when the source classifies the pair as life-threatening.
+  - `InteractionSourceRef`: bounded tokens `[A-Za-z0-9._-]{1,64}`.
+  - Events:
+    - `VitalOutOfLimit`: owner, reading, revision, vital type code. Built from the existing `VitalOutOfLimitEvent` with an explicit detection time, dropping values, unit and limits.
+    - `MissedDose`: owner, dose.
+    - `MedicationConflict`: owner, trigger, `MedicationPair`, classification.
+  - **Timestamps:** `occurredAt` is the measurement, dose or scheduling time, and any signed epoch-millisecond value is valid, including 0 and negative (Vital Signs allows readings back to 1900). `detectedAt` is the event creation time and must be positive.
+- **Event identity** (owner + versioned key):
+  - `v1:vital:{readingId}:r{revision}` and `v1:missed-dose:{doseEventId}`.
+  - `v1:conflict:{dose:{doseEventId} | schedule:{medicationId}}:pair:{lowId}-{highId}`.
+  - Conflict identity uses two positive `MedicationId`s, canonically ordered, so A/B equals B/A and distinct pairs cannot collide. (The earlier name-joined key let ("a", "b+c") and ("a+b", "c") collide.) The trigger part is separate from the pair part.
+- **Medication ids:** must be the persisted ids of Medication records, **supplied by the Medication module (Mark)**, stable across checks and never derived from names or regenerated. Mark's final entity and DAO are not assumed.
+- `DrugInteractions.kt` (name matching kept outside the persistable model):
+  - **Name normalization** (trim, collapse whitespace, `Locale.ROOT` lowercase) is a Phase 1 proposal and remains **open**: it must match how the approved source and Medication store names.
+  - `DrugName` and `DrugNamePair` (for lookup only, redacted `toString`), and `MedicationName` (id + name, redacted `toString`).
+  - The `InteractionSource` interface and `InteractionReport`: a structured entry id and flag, plus display-only `wording` that never enters an event.
+  - `InteractionMatcher`, which returns `ConflictFinding`s identified by medication ids.
+  - **No interaction data is included**, and error messages never echo names.
+- `AlertDelivery.kt`:
+  - Delivery identity (event + channel + recipient), separate from event identity.
+  - Channels: `LOCAL_NOTIFICATION` (owner only; never designee delivery), `DESIGNEE_SMS`, `DESIGNEE_EMAIL`.
+  - Outcomes with structured codes only (`FailureCode`, `SkipCode`, no free text):
+    - `PostedLocally`, valid only for local notifications, so it can never be used as SMS or e-mail proof;
+    - `HandedOff`, valid only for designee channels; receipt is not confirmed;
+    - `RetryableFailure` and `Skipped`.
+  - `RetryPolicy`:
+    - Validates the attempt count (1..`maxAttempts`), the time and outcome/channel compatibility before anything else.
+    - Returns distinct `RetryAt`, `Completed`, `Skipped` and `Exhausted` states.
+    - Uses capped exponential backoff (defaults 1 min doubling to 6 h, 8 attempts), constant delay when the multiplier is 1, and is overflow-safe.
+    - Retry times are earliest times, not guarantees.
+- `MonitoringContracts.kt`:
+  - One generic notification text for every account and alert ("PHMS" / "You have a new PHMS alert. Sign in to view it.").
+  - `AuthorizedDesignees`, created only by the future owner-scoped designee query. Phase 1 code uses `none(owner)`.
+  - `EventDeliveryPlan`: an event plus its initial deliveries, validated together (every delivery belongs to the event, the owner's local notification is always included, and designees must belong to the event's owner).
+  - **`MonitoringEventWriter`**: the Phase 2 contract only. It must be a private receiver bound to an authorized, owner-scoped transaction and its thread, unusable after the transaction or inside another one. The event and its deliveries commit or roll back with their cause. **Database uniqueness** (not read-then-insert) deduplicates. No health details or free text are stored. **No code provides these guarantees yet.** Required Phase 2 instrumentation tests: rollback, concurrent inserts, mismatched owner or deliveries, unauthorized designees, escaped writer.
+- Tests: `MonitoringEventsTest` (9), `AlertDeliveryTest` (8), `MonitoringPrivacyAndInteractionTest` (6). Drug tests use placeholder names and a test-only source; privacy tests inspect event fields, keys, `toString` output and error messages.
+
+**Phase 1 decisions.**
+- Ownership comes from persisted `userId`, never from `SessionManager`/`SessionBinding`.
+- Processing is designed to be idempotent; exactly-once external delivery is not claimed.
+
+**Planned, not implemented (needs confirmation).**
+- **Phase 2:**
+  - Room v10 `alerts` + `alert_deliveries` (version and ownership to be agreed with Prabin and Mark).
+  - MON-004 recording inside `VitalSignsRepository.inTransaction`.
+  - An Alerts screen through `SessionDisplay`.
+  - WorkManager drain to local notifications (dependency, `POST_NOTIFICATIONS` and manifest changes).
+- **Phase 3, MON-001/002/003 (needs Mark):**
+  - persisted medication ids, `dose_events`, and an approved interaction source;
+  - the single idempotent missed-dose operation;
+  - alarm and boot ownership.
+- **Phase 4, designee delivery (needs Communication):** `emergency_contacts` with notify flags, the owner-scoped designee query, `AlertSender`, and the COMM-005 e-mail/SMS approach.
+
+**Decisions needing team approval.**
+- **Interaction source:** which one, if any, may classify a conflict as life-threatening; its entry ids; and its "demonstration data" disclosure.
+- **Name normalization:** the final rule.
+- **MON-002 frequency:** every dose, or once per conflict per day.
+- **MON-003 reminder ownership:** reuse MED-003.
+- **COMM-005:** e-mail and SMS delivery on the emulator.
+- **Defaults:** the generic notification text and the retry defaults.
+- **Backup and export:** whether alerts are included.
+
+## Monitoring Phase 2A, MON-004 alert infrastructure without persistence (`feature/monitoring-phase2`, from `dceb8df`)
+
+**Status.** Phase 2A adds reusable, tested MON-004 logic and a standalone list component that need no database or teammate changes. **Nothing is wired into the app.**
+- No Room table, DAO, migration, schema version change, WorkManager, notification, permission, manifest or Gradle change.
+- No change to `MainActivity`, `AuthenticatedScreen`, `VitalSignsService`, `VitalSignsRepository` or Vital Signs behaviour.
+- Production still passes `VitalAlertHandoff.NotIntegrated`, and no second no-op exists.
+- **MON-004 is not complete:** no alert is stored, shown in the app's navigation, notified, or sent to designees.
+
+**Implemented (pure logic, reusing the Phase 1 models):**
+- `AlertState.kt`:
+  - `AlertRecord`: future row id + recorded `MonitoringEvent` + `AlertReadState` (`Unread` → `Seen` → `Dismissed`; dismissing also marks seen).
+  - **Read rules:** the owner is checked first, always, including for replays.
+    - A change already in effect (seeing a seen or dismissed alert, dismissing a dismissed one) is an idempotent replay that returns `Unchanged` whatever the clock says, so a stale mark-seen never reverts a dismissal.
+    - Real changes keep times monotonic: after a clock rollback they are recorded at the earliest consistent time (the detection time or the first seen time) instead of failing.
+  - **`AlertListRules`:** owner-only, newest first (detection time, then occurrence time, then id), dismissed hidden unless requested, and an unread count.
+- `DeliveryState.kt`, the **attempt model** (revised after review):
+  - Three separate identities: the event, the delivery, and one attempt (`AttemptToken` = delivery + generation, starting at 1).
+  - **States:** `Pending`(attempts made, next time, last failure) and `InFlight`(generation, claimed at, lease until) are active. `Completed` (generation + posted locally or handed off), `Skipped` (generation + code) and `Exhausted` (attempts made) are final and distinct. Construction rejects inconsistent states and completion outcomes impossible for the channel.
+  - **`DeliveryRules.claim`** is the only way an attempt starts. A due pending delivery, or an in-flight one whose lease has expired (that attempt then counts as made), becomes `InFlight` with the next generation. Otherwise it reports `NotDue`, `AlreadyClaimed` or `AlreadyFinal`. If the budget is already used (including after `maxAttempts` is lowered), it becomes `Exhausted` (`BudgetExhausted`). A retry time becoming due is not an attempt.
+  - **`DeliveryRules.complete`** accepts a result only from the token of the attempt currently in flight.
+    - **Accepted:** completes, skips, exhausts, or schedules a retry. A failure on an attempt at or beyond a lowered budget exhausts instead.
+    - **Duplicate:** the same result for the attempt that already recorded it.
+    - **Rejected:** `STALE_ATTEMPT` (an older generation), `NO_ACTIVE_ATTEMPT` (nothing claimed, a never-claimed generation, or a different result for a finished attempt) or `WRONG_DELIVERY`.
+    - So a stale success can never complete a later delivery, and a stale failure can never consume a retry.
+  - **Overflow:** generations stay at most `maxAttempts`, so counts near `Int.MAX_VALUE` cannot overflow; lease times saturate at `Long.MAX_VALUE`.
+  - **`DeliveryRules.due`:** claimable deliveries only (due and within budget, or an expired lease with budget left), oldest first and stable, using persisted owners.
+  - **Delivery semantics:** at-least-once; an expired attempt may already have reached its target, and exactly-once is not claimed.
+  - **`LocalNotificationPlan.forClaimed`:** one collapsed device notification (tag `phms-monitoring`, generic text) covering only claimed owner-notification attempts across accounts. Designee attempts never produce a device notification.
+- `AlertPresentation.kt`:
+  - `AlertListItem` (title, reason, time, unread/dismissed/urgent, state and content descriptions).
+  - **Reasons name the alert kind**, and for vitals only the vital type label (for example "A Heart rate reading was outside your limits."). They show no values, units, limits, ids, source ids or medicine details.
+  - Times are formatted in a given zone; historical and epoch-zero readings are supported.
+- `Mon004Recording.kt`: **the single MON-004 integration point** (defined, not yet called).
+  - **What it does:** checks that the writer and reading owner match, converts the existing `VitalOutOfLimitEvent` (dropping values), builds the `EventDeliveryPlan` (owner notification; designees only when authorized for that owner), and records it through the transaction-bound writer.
+  - **Its result:** `wakeDelivery` is true only for a newly recorded alert.
+  - **Phase 2 wiring:** call it inside `VitalSignsRepository.inTransaction` when the existing in→out rule fires, so the alert and deliveries commit or roll back with the reading. The final in-transaction session check stays authoritative, and database unique keys reject duplicates. After commit, an optional worker wake-up is a latency optimization only; the periodic worker is the delivery guarantee.
+- `AlertsList.kt`: a stateless Compose list.
+  - **Behaviour:** shows items in the given order, with an empty state ("No alerts"). Status is written out as text ("Unread", "Seen", "Dismissed", "Urgent"), not colour alone, and also set as the state description.
+  - **Actions:** "Mark as seen" for unread alerts and "Dismiss" for any alert not yet dismissed. Their accessibility labels include that alert's reason and time, so cards with the same title are distinguishable (fixed after review: they were identical).
+  - **Not connected** to Room, `SessionDisplay` or navigation.
+
+**Tests.**
+- JVM: `AlertStateAndPresentationTest` (7) and `DeliveryAndMon004Test` (10), plus the Phase 1 Monitoring tests (23). They cover:
+  - ordering and owner separation; read transitions, including replays and real changes after clock rollback;
+  - stale, duplicate and unmatched attempt results; claims, leases and recovery;
+  - budget exhaustion and lowered budgets; counts near `Int.MAX_VALUE`; malformed states;
+  - due selection; notification privacy; MON-004 recording idempotency and ownership.
+- Compose: `AlertsListTest` (4), standalone with in-memory data. Its dismiss test targets one specific card and checks that the other alerts are unchanged.
+
+**Phase 2B database responsibilities (required; not implemented).**
+1. **Claiming:** atomically claim a due delivery with one conditional update that sets the next attempt generation and a lease expiry (for example `UPDATE … SET state='IN_FLIGHT', generation=generation+1, leaseUntil=? WHERE id=? AND (state='PENDING' AND nextAttemptAt<=? OR state='IN_FLIGHT' AND leaseUntil<=?) AND attempts<?`), so two workers cannot both claim the same attempt.
+2. **Completing:** accept a result only with a conditional update matching the current generation and in-flight state (the holder of the current generation).
+3. **Recovery:** reclaim expired leases (the expired attempt counts as made).
+4. **Concurrency tests:** prove that two concurrent claims yield exactly one winner.
+5. **Validation at the Room boundary:** revalidate state consistency and channel/outcome compatibility when reading or updating rows, and treat hydrated rows as untrusted until validated.
+6. **Read state:** apply seen/dismissed as conditional, owner-scoped updates (`WHERE id=? AND userId=? AND state=…`).
+7. **Designees at creation:** validate ownership and consent through an authoritative account-scoped database query before creating delivery rows.
+8. **Designees at delivery:** recheck eligibility (still owned, still opted in, address present) immediately before each delayed designee attempt; skip with a structured code if not.
+9. **WorkManager:** provides retry and recovery opportunities, not guaranteed delivery timing.
+10. **Handoff is not receipt:** keep a successful handoff (`HandedOff`) distinct from confirmed recipient receipt, which PHMS cannot observe.
+
+**Remaining for Room v10 (Phase 2B, after Prabin and Mark confirm the version and ownership).**
+- `alerts` and `alert_deliveries` entities, DAOs and `MIGRATION_9_10` with migration tests.
+- A private transaction-bound `MonitoringEventWriter` inside `VitalSignsRepository`.
+- Calling `Mon004Recording` from `VitalSignsService` inside the transaction.
+- An owner-scoped alerts query through `SessionDisplay`, read-state writes, and the Alerts screen in navigation.
+- The rollback, concurrency, mismatch, unauthorized-designee and escaped-writer instrumentation tests listed in Phase 1.
+
+**Remaining for notifications and Communication.**
+- WorkManager (dependency approval).
+- `POST_NOTIFICATIONS` and the notification channel (manifest approval).
+- Draining due deliveries with `DeliveryRules`/`LocalNotificationPlan`.
+- Designees and `AlertSender` (Communication); the COMM-005 e-mail/SMS approach.
+
+## Monitoring Phase 2B, durable MON-004 on a PROPOSED Room v10 (`feature/monitoring-room-v10`, from `5a81580`)
+
+**Provisional version.** Room **v10** here is a proposal developed on an isolated branch. Prabin and Mark have not confirmed the next migration number, so it is **not reserved**, must not be merged as-is, and will be renumbered or combined with their schema changes when the sequence is coordinated. Before this work every local and remote branch was at v9 (migrations through `MIGRATION_8_9`); no conflicting v10 existed.
+
+**Schema (`MIGRATION_9_10`, additive only; SQL identical to the exported `10.json`; all v9 tables unchanged):**
+- **`alerts`:**
+  - Columns: `id`; `userId` (FK `users` CASCADE); `type`; `eventKey`; `sourceId`; `sourceRevision`; `sourceCode`; `occurredAt` (signed); `detectedAt`; `urgency`; `seenAt`/`dismissedAt` (nullable).
+  - Indexes: unique (`userId`, `eventKey`), plus (`userId`, `detectedAt`).
+- **`alert_deliveries`:**
+  - Columns: `id`; `alertId` (FK `alerts` CASCADE); `channel`; `recipientKey`; `state` (PENDING, IN_FLIGHT, COMPLETED, SKIPPED, EXHAUSTED, QUARANTINED); `attempts` (attempts made, or the attempt's generation); `nextAttemptAt`; `claimedAt`/`leaseUntil`; `lastFailureCode`; `resultCode`; `finishedAt`; `rowVersion`.
+  - **No `userId` column.** A delivery's owner is always its parent alert's `userId`. A delivery therefore cannot belong to a different account than its alert: a "Bob-owned delivery of Alice's alert" cannot be written at all. Deleting an account cascades users → alerts → alert_deliveries.
+  - Indexes: unique (`alertId`, `channel`, `recipientKey`), plus (`state`, `nextAttemptAt`) and (`state`, `leaseUntil`).
+- **No health details:** only owner ids, opaque source ids, timestamps and structured codes. No values, units, limits, names or free text.
+
+**Implemented.**
+- **MON-004 recording in the reading's transaction.** `VitalSignsRepository.VitalsTransaction` gains a private `monitoring: MonitoringEventWriter` with the same guards as the other operations (open flag, owning thread, active Room transaction, session check).
+  - `VitalSignsService.record` (new out-of-limit reading) and `edit` (only an in→out transition) call `Mon004Recording.recordInTransaction` inside `inTransaction`. The alert and its owner-notification delivery commit or roll back with the reading, and the final in-transaction session check stays the authorization point.
+  - Insert-or-ignore on the unique (owner, event key) index is the deduplication authority; deliveries are inserted only with a new alert.
+  - An alert persistence failure rolls back the reading (the save reports `Failed`).
+  - The post-commit `VitalAlertHandoff` is now only a wake-up hint: production passes `VitalAlertHandoff.NoDeliveryWorker` because no worker exists yet.
+- **`MonitoringRowMapper`:** validating, untrusted-row mapping. Malformed rows map to null, so they are never shown or claimed. These include:
+  - bad state combinations, unknown codes and rows that do not round-trip;
+  - an event key that does not match its source;
+  - read-state inconsistencies.
+
+  Deliveries are always read joined to their **whole parent alert** (columns prefixed `alert_`). The mapper first requires the joined alert to be the row that `alertId` names and to be a valid alert itself. Only then does it take the owner and event identity from that parent, so a delivery of a malformed alert is itself malformed. Only MON-004 vital events are persistable so far.
+- **`MonitoringRepository`** (Alerts screen; session-bound like Vital Signs):
+  - Owner-scoped, newest-first observation as session-tagged snapshots.
+  - `markSeen`/`dismiss` use the Phase 2A reducer and a **conditional, owner-scoped update** (it writes only if `seenAt`/`dismissedAt` still match what was read), with session checks before the write and at the end of its transaction.
+- **`AlertsScreen`** (dashboard **Alerts** card and drawer entry, in place of "Monitoring · Coming soon"):
+  - Renders only `SessionDisplay.displayed()` via the Phase 2A `AlertsList`, with a "Show dismissed" toggle.
+  - A render-time gate shows only "Your session ended" after logout, expiry, an account switch or a re-login.
+  - Read state persists across restarts.
+  - On-screen note: alerts to contacts are not sent yet.
+- **`AlertDeliveryStore`** (background-ready; no worker runs yet):
+  - Uses persisted owners only (the parent alert's `userId`); each `Claimed` result carries that `ownerId`.
+  - **Claim:** the pure `DeliveryRules.claim` decision, saved as a **compare-and-set on `rowVersion`** inside a transaction, so concurrent claims yield exactly one winner, including across separate Room instances on one file. It recovers expired leases (the expired attempt counts as made) and persists budget exhaustion.
+  - **Complete:** accepted only from the current generation's token (stale, unmatched and duplicate results write nothing), then saved as a compare-and-set. It schedules retries and records completed, skipped and exhausted states durably.
+
+**Delivery queue (`claimDue`).**
+- **Selection:** candidates are PENDING rows with `nextAttemptAt <= now`, and IN_FLIGHT rows with `leaseUntil <= now` (or a missing lease, which is malformed), **whatever their attempt budget**.
+- **Order and paging:** rows are ordered by due time (`readyAt`: the retry time for PENDING, the lease expiry for IN_FLIGHT), then by `id`. Pages come through a keyset cursor (`readyAt`, `id`), and the cursor only moves forward. A scan stops when `limit` rows are claimed, a page is empty, or `maxScan` candidates have been examined (default 1,000, in pages of 50), so it always terminates. Later scans resume naturally, because resolved rows leave the queue.
+- **Resolution:** every candidate is resolved as it is met, so no class of row can starve the queue:
+  - **claimed;**
+  - **finalized as `EXHAUSTED`** when its budget is used: a PENDING row at `maxAttempts`, or an **expired final attempt**;
+  - **`QUARANTINED`** when it does not validate, including a malformed parent alert. A compare-and-set takes it out of the queue with its other columns kept for diagnosis. It is never decoded into a delivery, claimed or sent.
+- The result is a `ClaimBatch`: the claims plus counts of exhausted, quarantined, lost-race and scanned rows.
+
+**Leases and clocks.**
+- **Pre-send check:** a worker must call `isLeaseCurrent(deliveryId, token, now)` (pure rule `DeliveryRules.mayStartSend`) immediately before any external send, and must not send when it returns false. It is true only for the current in-flight generation, with `claimedAt <= now < leaseUntil`. The check narrows, but cannot close, the window in which a lease expires mid-send.
+- **Late results:** a result that arrives after its lease expired but **before** any reclaim is still accepted, because the attempt may have reached its target, so recording what happened beats a blind retry. Once another attempt has been claimed, the older result is rejected as `STALE_ATTEMPT`.
+- **Clock rollback:** a completion time earlier than the claim is clamped to the claim time. A final state is never recorded before its attempt began, and retry times are computed from the clamped time.
+- **Overflow:** lease and retry arithmetic saturates at `Long.MAX_VALUE`. A claim at exactly `Long.MAX_VALUE` is rejected, because no lease could end after it.
+- **No exactly-once claim:** processing is at-least-once. A target can occasionally receive a duplicate, and no delivery timing is guaranteed.
+
+**Tests (instrumented).**
+- `MonitoringDeliveryQueueTest` (raw SQL and two Room instances):
+  - **Ownership:** there is no owner column, so an Alice alert with a Bob-owned delivery cannot be written; Bob's owner-scoped query cannot reach it; claims carry the parent's owner.
+  - **Integrity:** orphan inserts and updates are rejected by the foreign key; a valid owner-matched raw insert still works; deletion cascades with `foreign_key_check` clean.
+  - **Malformed parents:** deliveries of alerts with a bad urgency, unknown type, inconsistent read state or a mismatched key are quarantined, never claimed.
+  - **Queue:** a full page of malformed rows followed by valid due rows; over-budget rows finalized with valid rows behind them claimed; an expired final attempt recovered as exhausted; due-time-then-id ordering independent of insertion order; a bounded, resumable scan; 4 competing scanners with no duplicate successful claims.
+  - **Leases:** a late result accepted until a reclaim, then rejected as stale; the pre-send check; completion clamped to the claim time; `Long.MAX_VALUE` lease saturation and the rejected last instant; exactly one winner per attempt across two Room instances on one file.
+- `MonitoringPersistenceTest` covers, through the real service and repository path:
+  - success committing the reading, the alert and its delivery together; a failure at the **delivery** write committing none of the three; a logout landing **after the delivery insert** but before the final authorization committing none of the three;
+  - v9→v10 migration preserving users, a 1900 reading and limits, with no retroactive alerts; fresh v10 cascade foreign keys;
+  - an alert created in the reading transaction with one owner delivery; a historical reading's alert time;
+  - alert-table failure rolling back the reading; an ended session saving nothing;
+  - in→out→out→in→out producing two alerts; 8 concurrent edits producing one alert; duplicate keys rejected by the database (including raw SQL);
+  - writer owner binding and escape (after its transaction and inside another);
+  - owner-scoped, persistent and conditional read state; a logged-out repository blocked; account deletion cascades;
+  - competing claims with one winner; lease expiry and stale results; retry and exhaustion persistence; malformed rows never claimed.
+- `AlertsScreenTest`: persisted alerts, mark seen and dismiss persisted, show dismissed, the empty state, and logout, account switch and re-login clearing the screen.
+- `AlertsNavigationTest`: Vital Signs out-of-limit reading → dashboard Alerts card → mark seen → drawer Alerts → logout.
+- The existing migration and Vital Signs tests were updated for v10 and the extra statements in the reading transaction. Tests whose names still said "Version9" were renamed to "CurrentVersion".
+- JVM `DeliveryLeaseBoundaryTest`: covers the pre-send rule, late results, completion clamping and the `Long.MAX_VALUE` boundary.
+
+**Authentic v9 → v10 upgrade (`docs/verification/v9-to-v10-upgrade/`).**
+- **Baseline:** the unmodified `5a81580` app (Room v9), built from `git archive` with only the fixture tests added.
+- **Populate:** on a clean emulator, it filled its real `phms.db` through its own production classes, covering all eleven v9 tables for two accounts, including vital readings and custom limits.
+- **Upgrade:** this branch's app was then installed over it with `adb install -r` (no uninstall, no data deletion). The production open path migrated the file.
+- **Results:**
+  - every v9 row and definition is unchanged (same row SHA-256);
+  - only the two Monitoring tables and their five indexes were added, empty;
+  - both accounts sign in with their original passwords;
+  - vitals and custom limits are served by the v10 classes;
+  - a new out-of-limit reading records an alert with its delivery;
+  - deleting an account cascades through vitals, limits, alerts and deliveries.
+- **Retained:** command outputs and non-sensitive evidence (counts, hashes, flags) only. No database copies or credential bytes are kept.
+- **Limits:** one emulator run with fixture data. Migration time on large databases was not measured, and the run must be repeated if v10 is renumbered.
+
+**Still incomplete. MON-004 is NOT complete:** its SRA post-condition requires the alert to be "shown to the user **and sent to designees through Communication**".
+- No designee delivery: Communication, emergency contacts and `AlertSender` don't exist.
+- No device notification: no WorkManager worker, `POST_NOTIFICATIONS` permission or notification channel. Owner deliveries stay `PENDING` in the database.
+- MON-001, MON-002 and MON-003 are not implemented (they depend on Mark's Medication data).
+
+**Dependencies.**
+- **Prabin and Mark:** the final migration number and order (and any combined schema change).
+- **Mark:** medication ids, `dose_events` and the missed-dose operation for MON-002/003.
+- **Communication:** designees, the account-scoped designee query and `AlertSender`.
+- **Team:** approval for the WorkManager dependency and the notification permission.
+
+## Monitoring Phase 2C, owner-local notifications and background delivery (`feature/monitoring-notifications`, from `f0a23e4`)
+
+**Status.** MON-004 alerts are now also offered to their owner as a device notification, on a best-effort basis. **MON-004 remains incomplete:** its SRA post-condition also requires sending the alert to designees through Communication, which does not exist. MON-001 to MON-003 are not built. Room v10 is still **PROVISIONAL**. This phase changes neither the schema nor the migration (the `10.json` identity hash is unchanged). It adds DAO queries and three enum values stored in existing TEXT columns: `FailureCode.NOTIFICATIONS_BLOCKED`, `SkipCode.ALREADY_VIEWED` and `SkipCode.EXPIRED`.
+
+**Components (one queue, one database, no SessionManager).**
+- **`OwnerNotificationProcessor` (`data`)** drives the existing `AlertDeliveryStore`, so no second queue exists. Each run:
+  - applies the 24-hour expiry;
+  - processes up to 50 deliveries **one at a time**;
+  - cancels stale notifications.
+
+  It returns counts only.
+- **`MonitoringDeliveryWorker` (`CoroutineWorker`)** runs the processor. It takes **no input data**: nothing about an alert, owner or reading passes through WorkManager. It returns `success` (delivery retries use the queue's own backoff), or `retry` only when storage is unavailable.
+- **`MonitoringWork`** handles scheduling:
+  - **Periodic:** unique `phms-monitoring-delivery-periodic` (KEEP), every **15 minutes**, Android's minimum and often later (Doze, App Standby, battery saver). WorkManager keeps it across reboots. It recovers expired leases, retries due failures, resumes deliveries that waited while notifications were blocked, applies expiry, cleans up notifications, and catches any missed wake-up.
+  - **Wake-up:** unique one-time `phms-monitoring-delivery-wake` (KEEP), so duplicate requests coalesce into one pending run. A request that arrives while a run is in progress is dropped, and the periodic run covers it. Wake-ups are requested:
+    - by the Vital Signs post-commit handoff (only after the reading's transaction has committed; it ignores the event's contents);
+    - at app start;
+    - on every foreground resume when needed (see recovery below);
+    - after a seen or dismiss change has committed;
+    - after an account deletion.
+  - **Startup (`MonitoringWork.start`):** registers the periodic work, creates the channel and requests one wake-up, as independent steps. A notification-service error can never prevent periodic recovery from being registered.
+- **`AndroidOwnerNotifier` / `OwnerNotifier`:** the injectable Android boundary for availability, posting, listing active notifications and cancelling.
+
+**Channel restriction.** `AlertDeliveryStore.claimDue` requires a channel, and the DAO filters on it. Only `LOCAL_NOTIFICATION` rows are claimed, expired, posted or completed by this worker. `DESIGNEE_SMS`/`DESIGNEE_EMAIL` rows are never touched, and no SMS or e-mail code exists.
+
+**One delivery at a time (mid-run permission changes).**
+- **Re-check before every claim:** availability (permission, app setting, channel) is re-read before **every** claim, and only one delivery is claimed at a time. A run that finds notifications blocked claims nothing more, so no claimed batch can be stranded and no attempts are spent on deliveries that were never attempted.
+- **Release:** a claim that is not attempted is returned with `AlertDeliveryStore.release` (`DeliveryRules.release`), a compare-and-set on the claimed generation, so it can never undo another worker's claim. This covers notifications blocked during the lookup, a stopped worker, a cancelled coroutine (released under `NonCancellable`) and a lease that expired before posting. The release restores the previous attempt count. The previous failure code is not stored with an in-flight row, so a restored count above zero records `NOTIFICATIONS_BLOCKED`; this is a diagnostic approximation only.
+- **Blocked during the post itself:** if Android refuses inside the post call (`SecurityException`), that one attempt is recorded as `PENDING / NOTIFICATIONS_BLOCKED` with backoff, and the run stops.
+- **No busy loop:** while notifications are blocked, nothing is claimed. Runs happen only on wake-ups and the periodic schedule.
+
+**Pre-send validation.**
+- **Final lookup:** after the claim, the processor does one fresh lookup (`AlertDeliveryStore.current`: the delivery together with its parent alert). Then, synchronously and immediately before `NotificationManager.notify`, it checks that:
+  1. the coroutine is not cancelled and the worker is not stopped;
+  2. the delivery and its account still exist;
+  3. it is still the claimed generation, with an unexpired lease at a **newly sampled** clock value (`DeliveryRules.mayStartSend`);
+  4. the alert is still unread and not dismissed;
+  5. the alert is still under 24 hours old;
+  6. notifications are still available (permission, app setting, channel).
+- **Outcome when a check fails:** nothing is posted. The claim is released, or the delivery is finalized as `SKIPPED / ALREADY_VIEWED` or `SKIPPED / EXPIRED`.
+- **The unavoidable race:** the final database check and Android's notification side effect are not atomic. In the milliseconds between them the owner may view the alert, the account may be deleted, settings may change, or the lease may lapse. The next run's reconciliation then cancels such a notification, and a late result from a reclaimed attempt is rejected as `STALE_ATTEMPT`. Delivery is **at-least-once and best effort**: a post means "handed to Android", never "seen by the user", and a duplicate is possible (it replaces itself, see identity).
+
+**24-hour expiry (approved product rule).**
+- **Rule:** an owner-local notification is offered only for an alert **detected** less than 24 hours ago (`OwnerNotificationExpiry`, `MAX_AGE_MILLIS = 86 400 000`). Age is measured from `alerts.detectedAt` (save time), never from the reading's measurement time, so a historical reading saved now is still notified. **Exactly 24 hours old is expired.**
+- **Future detection times:** a detection time in the future (the clock moved back) counts as age 0, so it is never expired early. Under the Phase 2A rule, its delivery becomes due at that time.
+- **How expiry runs:** at the start of **every** run, before the availability check, so it also runs while notifications are blocked. Re-enabling notifications after several days therefore releases no backlog. Matching PENDING deliveries, and IN_FLIGHT deliveries with expired leases, are finalized as `SKIPPED / EXPIRED`:
+  - without an attempt (the attempt count is kept, and may be 0);
+  - with the alert kept and still visible in the app;
+  - with live leases and other channels untouched.
+
+  The same check runs again just before posting. The arithmetic cannot overflow (both times are non-negative epoch milliseconds).
+
+**Delivery semantics.**
+
+| Situation | Result |
+| --- | --- |
+| Posted to Android | `COMPLETED / POSTED_LOCALLY`: handed to Android, **not** proof the user saw it |
+| Blocked before claiming | Nothing claimed; stays `PENDING`; resumes on a later run once allowed |
+| Blocked, stopped, cancelled or lease lapsed after claiming but before posting | Released: back to `PENDING` with no attempt spent |
+| Blocked inside Android's post | `PENDING / NOTIFICATIONS_BLOCKED` with backoff (one attempt); run stops |
+| Temporary notification-service failure | `PENDING / TRANSIENT` with backoff; `EXHAUSTED` after the retry budget |
+| Owner already viewed the alert | `SKIPPED / ALREADY_VIEWED`; nothing posted |
+| Alert detected 24 hours ago or more | `SKIPPED / EXPIRED`, attempt count unchanged; alert kept |
+| Process death after claiming | `IN_FLIGHT` until the lease (5 min) expires, then reclaimed by a later run (that attempt counts as made) |
+| Late result after another worker reclaimed | Rejected as `STALE_ATTEMPT`; the newer attempt is untouched |
+| Malformed row | `QUARANTINED`; never posted |
+
+**Notification identity (lossless).**
+- **Tag and id:** each delivery has its own notification, with tag `phms-monitoring:{full delivery id}` and the fixed id `OwnerNotifications.NOTIFICATION_ID` (1).
+- **One identity everywhere:** the same identity is used for posting, listing (`activeDeliveryIds`), reconciliation and cancellation, and `deliveryIdOf` is the exact inverse of `tag`. Distinct deliveries, for example ids 1 and 2 147 483 648, can never collide.
+- **Consequences:**
+  - cancelling one never touches another (or another account's);
+  - the identity is stable across process restarts (it comes from the persisted row);
+  - a duplicate attempt replaces its own notification instead of stacking.
+- **Privacy:** the tag holds only the opaque delivery row id (never displayed): no owner, alert type or health data. Notifications are grouped and use `setOnlyAlertOnce`.
+
+**Notification permission, channel and recovery.**
+- **Channel:** `monitoring_alerts` ("PHMS alerts", default importance), created at app start and before every availability check. Android keeps the user's channel settings.
+- **Availability** is evaluated in this order: Android 13+ without `POST_NOTIFICATIONS` → `PERMISSION_DENIED`; app notifications off → `APP_NOTIFICATIONS_OFF`; channel importance NONE → `CHANNEL_BLOCKED`. Android 8 to 12 has no runtime permission.
+- **Request:** made only when the user taps "Turn on notifications" on the Alerts screen; PHMS never asks at startup. After a denial, which is remembered across restarts in a one-flag preference with no health data, PHMS only offers "Open notification settings" (app settings, or the channel's settings when it is blocked).
+- **Recovery:**
+  - `MainActivity.onResume` calls `MonitoringWork.resumeIfAllowed` on every foreground resume, including the return from Android's notification settings. If notifications are available and an owner delivery is waiting, or a PHMS notification is showing (cleanup), it requests one coalesced wake-up.
+  - It does not depend on the Alerts screen being composed or on observing a transition. The periodic run still recovers anything missed.
+
+**Notification cleanup and accounts.**
+- **Which notifications are cancelled:** each run cancels PHMS notifications whose delivery no longer exists (account deleted, cascading users → alerts → alert_deliveries) or whose alert the owner has seen or dismissed. It matches by full delivery id, so another account's notification is never cancelled.
+- **Seen or dismiss:** after one of these changes **commits**, the Alerts screen requests a coalesced wake-up, so the cancellation normally happens within seconds. Android scheduling may delay it; the periodic run is the fallback, and nothing is cancelled before the change commits.
+- **Deletion:** account deletion also requests a wake-up. Deliveries cannot be orphaned (foreign-key cascade).
+- **Ownership:** comes only from the parent alert, and a token for one delivery cannot complete another (`WRONG_DELIVERY`). Processing needs no login, because the deliveries were authorized when the owner saved the reading and the notification reveals nothing. Logout, re-login and account switching therefore do not affect it, and it never touches any session.
+
+**Privacy.**
+- **Text:** always the generic `MonitoringNotificationText` (title "PHMS", body "You have a new PHMS alert. Sign in to view it."), with `VISIBILITY_PRIVATE` and an identical public version. No readings, units, limits, vital or medicine names, contacts or user ids appear in the text, intent, tag, WorkManager data or `RunSummary`, and nothing is logged.
+- **Tap:** opens `MainActivity` exactly as the launcher does, through an immutable `PendingIntent` with no extras or data. The app shows sign-in, or the signed-in account's own dashboard. A tap never shows another account's alerts and never bypasses the session checks.
+
+**Best effort.** Android may delay or batch background work, and user or system settings may suppress notifications. PHMS guarantees neither delivery time nor visibility. The alert itself is always durable and visible in the app.
+
+**Tests.**
+- **JVM `OwnerNotificationRulesTest` (6):**
+  - availability by SDK and settings;
+  - lossless tag identity (1, Int.MAX_VALUE, Int.MAX_VALUE + 1, Long.MAX_VALUE, malformed tags);
+  - the 24-hour boundary (1 h, 23 h 59 min, exactly 24 h, over 24 h, future, overflow);
+  - release and expire transitions;
+  - the new codes.
+- **`OwnerNotificationProcessorTest` (26, real Room, deterministic notifier):**
+  - **Posting:** posting with no session; the post-commit handoff.
+  - **Mid-run blocking:** notifications **blocked after the first of five posts**, where the remaining four stay `PENDING(0)` with an unchanged row version and are later posted as attempt 1; blocked before claiming, during the lookup (released), and inside the post.
+  - **Pre-send checks:** cancellation, stop, seen, lease expiry and account deletion during the suspended claim-to-post window; deletion while posting; a late result after reclaim.
+  - **Retries and recovery:** backoff and exhaustion; process death after posting (same identity, no stacking); two competing workers; quarantine.
+  - **Identity:** ids 1 and Int.MAX_VALUE + 1 for two owners, with restart simulation and deletion.
+  - **Accounts and privacy:** SMS rows untouched; another account's login irrelevant; cross-account token rejected; already-viewed skip and cleanup; deletion cleanup; summary privacy.
+  - **Expiry:** 1 h, 23 h 59 min, exactly 24 h, over 24 h, a historical measurement saved recently, a future detection, many stale with one fresh, restored after three days, expiry while blocked with attempts kept and e-mail untouched, and expiry during the lookup.
+- **`OwnerNotifierAndroidTest` (8):**
+  - a real post (generic content, private visibility, immutable intent, tag), then cancellation;
+  - real ids 1 and Int.MAX_VALUE + 1 as distinct notifications across a simulated restart;
+  - denied, disabled and blocked settings never posting;
+  - the resume-recovery decision;
+  - **`MainActivity` registering periodic work and requesting recovery again on a later resume;**
+  - WorkManager executing the production one-time request, and the periodic request via `TestDriver`;
+  - worker `success` and `retry`;
+  - the tap opening only sign-in.
+- **`NotificationTapSessionTest`:** a tap while another account is signed in never shows the owner's alert.
+- **`AlertNotificationCardTest`:** each card state.
+- **Real lifecycle (`docs/verification/phase2c-workmanager/`):** on the emulator, with the real WorkManager and NotificationManager:
+  - a claim held by a dead process is not spent while permission is denied;
+  - after permission is granted and the warm app is resumed, it is recovered as generation 2 and posted once;
+  - periodic work stays registered at 15 minutes;
+  - account deletion cancels the real notification.
+
+  Android 8 to 12 was not verified on a device; only API 37 images are available here.
+
+**Remaining for MON-004 and team decisions.**
+- **Communication:** designee delivery, `AlertSender`, emergency contacts and the account-scoped designee query.
+- **Prabin and Mark:** the final migration number.
+- **Team:**
+  - whether a tap should open Alerts directly after sign-in;
+  - whether one notification per delivery (current) should become one per account or per run.
+
+## Integration: Monitoring with Medication and Communication (`integration/monitoring-medication`)
+
+**Branch.** Merge commit `6dedc3a` joins `165c14e` (Monitoring Phase 2C) and `d81ba78` (Mark's Medication and Communication) over their common ancestor `f0a23e4`. The fixes below are integration work on this branch only; neither feature branch was changed. **Room v10 and v11 remain PROPOSED** until Prabin confirms the numbering.
+
+**Room v11.**
+- **Schema:** `MIGRATION_10_11` adds `care_records` (owner foreign key with cascade delete, `userId` index) and nothing else. All 13 v10 tables are byte-identical in `11.json` (identity `9f3d93bf…`), which is now committed.
+- **Migration SQL:** aligned with the exported `11.json`, as every other migration is. The previous statement was structurally equivalent and differed only in quoting and spacing.
+- **Tests:** `PhmsDatabaseMigrationTest` checks that v11 only adds `care_records`. Both manual upgrade verifiers (v8 → current, v9 → current) now expect the v11 identity and objects.
+- **Authentic upgrade:** an install-over from the committed `165c14e` v10 app is recorded in `docs/verification/v10-to-v11-upgrade/`.
+
+**Missed doses (MON-003 / MED-005): the confirmed defect and its fix.**
+- **Defect:** Mark's missed-dose path inserted an alert directly through `MonitoringDao`. `MonitoringRowMapper.alertEntity` accepted only vital events, so it threw, the whole transaction rolled back (the status stayed "Recorded"), and the exception escaped uncaught from both the screen and the reminder receiver. Even if the insert had succeeded, the mapper could not decode a missed-dose alert, so it would have been hidden from Alerts and its delivery quarantined.
+- **Mapper:** `MonitoringRowMapper` now persists and decodes `MISSED_DOSE` alerts in the existing columns:
+  - `sourceId` = the dose's `care_records` id;
+  - `sourceRevision` = 0;
+  - `sourceCode` = the structured token `DOSE`;
+  - `occurredAt` = the scheduled time; `detectedAt` = when the dose was recorded missed;
+  - event key `v1:missed-dose:{id}`.
+
+  No medicine name, dosage or free text enters Monitoring, and no schema change was needed. Medication conflicts remain non-persistable, because no approved interaction source exists.
+- **Recording:** `MonitoringRecorder.recordInTransaction` is the one Monitoring-owned recording path. It must run inside the source change's transaction and inserts the alert plus its initial deliveries, deduplicated by the unique (owner, event key) index. The Vital Signs writer now delegates to it as well.
+- **The transition:** `MedicationDoses.finish` commits atomically:
+  - the status compare-and-set (`Recorded` → final);
+  - the taken acknowledgement time;
+  - the missed-dose event;
+  - the next dose (with a fresh reminder count).
+
+  A failed alert or delivery insert rolls everything back. Duplicate or concurrent callbacks, including a taken/missed race, change the dose exactly once and create one alert.
+- **Callers:**
+  - **Interactive:** `MedicationRepository.markTaken`/`markMissed` re-check the session inside the transaction, so a logout before commit commits nothing.
+  - **Background:** reminders take the owner from the stored row.
+  - **Failure handling:** failures are shown to the user ("Could not update this dose") or retried by the receiver; never treated as success.
+- **Result:** missed-dose alerts appear in Alerts ("Missed dose", "A scheduled dose was recorded as missed.") and are posted by the owner-notification worker like any other owner delivery, under the same 24-hour expiry.
+- **Stable references:** the dose reference is the `care_records` row id. There is **no medication-series id** in v11, because each dose row copies the medicine's title. A series id needs a schema decision (see below).
+
+**Medication reminders (MED-003 / MED-005).** AlarmManager (`setAndAllowWhileIdle`, inexact) is kept; there is no second scheduler and no second Monitoring queue. **Room is authoritative:** `MedicationReminderEngine` decides from the stored row only, with the owner taken from the persisted `userId`.
+
+- **Scheduling recovery (Codex HIGH 1).**
+  - **Idempotent re-arm:** `rearmAll` gives every open dose of every account exactly one alarm (one PendingIntent per dose, replaced, never duplicated), at a wake time computed from the row: the dose time, the end of a live reservation, or the next reminder time.
+  - **When it runs:** at app start, after `BOOT_COMPLETED`, after an account deletion, and **in the existing 15-minute WorkManager job** (`MonitoringDeliveryWorker` maintenance). Recovery therefore never depends on the Medication screen.
+  - **What it recovers:** a first dose or successor dose committed when the process died, or AlarmManager failed, before its alarm was armed.
+  - **In the UI:** a saved dose whose alarm fails reports "Schedule saved. Its reminder could not be set right now; PHMS will set it automatically. Do not add it again." The form closes, so the dose is not saved twice. A recorded dose whose successor alarm fails reports "Dose recorded…" in the same way.
+- **Reservation, post and finalize (Codex HIGH 2).** The database update and Android's post cannot be atomic. Each reminder is therefore four steps, and the persisted count (`reminders`) means reminders **accepted by Android**, not reminders seen.
+  1. **Reserve:** a compare-and-set writes a reservation (`reservation`, `reservedAt`) into the dose, so only one callback may post. The next attempt's alarm is armed immediately.
+  2. **Recheck** immediately before posting: the dose still exists and is still open, its account still exists, and the reservation is still this callback's. Otherwise nothing is posted (a dose taken, missed or deleted meanwhile is never reminded).
+  3. **Post:** `ReminderNotifier.show` returns `Posted`, `Blocked` or `Failed`.
+  4. **Finalize:** a compare-and-set on the reservation. Only `Posted` increments the count and sets `lastReminder`. `Blocked` or `Failed` releases the reservation and counts nothing (blocked is re-checked after 15 min; failed is retried at the armed alarm). If the dose changed during the post, the posted notification is cancelled.
+- **Interruptions:**
+  - after (1): the reservation expires after 60 s and is retaken;
+  - after (3): the reminder was accepted but not counted; the next attempt re-posts under the same tag and counts it.
+
+  The count can therefore be low by one, never falsely exhausted.
+- **Duplicates:** simultaneous duplicates lose the reservation. A late duplicate within the interval sees `lastReminder` and only re-arms.
+- **The unavoidable race:** the last database check and Android's post are separate steps, so a dose finished in between may briefly show a reminder; finalization or reconciliation then cancels it.
+- **Missed, overdue and blocked are distinct.** MED-005's pre-condition is "Reminder was sent and not answered".
+  - **Overdue:** a scheduled dose becoming overdue is not by itself a missed dose.
+  - **Missed (`Missed (unacknowledged)`):** only after **five reminders accepted by Android** have gone unanswered (the interval after the fifth has passed). Only this, or a user-recorded `Missed (self-reported)`, records a MON-003 Monitoring event.
+  - **Blocked:** a reminder that could not be posted is never counted. While notifications are blocked, the dose stays open and is re-checked.
+  - **Overdue limit:** a dose still open **24 hours** after its time with fewer than five reminders delivered becomes `Overdue (reminders could not be delivered)`. This is **not** missed: no Monitoring event, no escalation, and its time and counts are kept for later policy decisions. Its successor is created.
+  - The overdue limit and any escalation of undelivered reminders are **team decisions**: the SRA does not define them.
+- **Daily recurrence.** The successor of a dose scheduled at T and finished at N is the first daily occurrence after T whose reminder window (5 × 5 min) has not already passed (≥ N − window), within the date range.
+  - Normal or hours-late finishes give the next day.
+  - A finish days late (device off) skips occurrences whose window passed, giving one successor and no backlog of overdue doses or missed alerts.
+  - Skipped occurrences are not recorded; whether to record them is a **team decision**.
+  - Concurrent finishes create one successor. Reboot recovery re-arms the open dose from Room.
+- **Other cases:**
+  - early alarms re-arm to the dose time;
+  - finished doses clear their reminder;
+  - receiver failures are retried and never crash the process or count as success;
+  - after an account deletion its doses are gone, a leftover alarm fires once as a no-op, and reminder notifications are reconciled.
+- **Interval:** 5 minutes (Mark's prototype used 60 s), a team decision; the SRA sets none.
+- **Privacy:** generic text (title "PHMS", body "You have a medication reminder. Open PHMS to review it."), `VISIBILITY_PRIVATE`, the launcher's tap intent, and only the dose id in the alarm's data URI. **SRA conflict (team decision):** MED-003 says the notification "shows the user's name". It is omitted here, as directed, under the project's notification privacy rule.
+- **Device evidence:** `docs/verification/medication-reminder-recovery/`, on the emulator with the real AlarmManager:
+  - a committed dose with no alarm is re-armed at app start (0 → 1), stays at one alarm on repeated starts, and is recovered after a force-stop;
+  - it then fires and posts a counted reminder.
+
+  An actual device reboot was **not** tested; boot recovery is covered by simulated tests only.
+
+**Session security (Medication and Communication screens).**
+- **Repositories:** both screens now use session-bound repositories (`MedicationRepository`, `CommunicationRepository`) created per login with `SessionBinding.of(login, userId)`, like Vital Signs and Alerts.
+- **Rendering:** records render only from `SessionDisplay.displayed()`. A render gate shows only "Your session ended" after logout, idle expiry, an account switch or a new login to the same account.
+- **Writes:** every write re-checks the session at the end of its transaction.
+- **Communication alerts:** Communication lists only alerts that validate through the shared mapper, by their generic title; database ids are no longer shown.
+
+**Communication boundaries (unchanged functionality, accurately described).**
+- **No sending:** it opens the device's e-mail, SMS or phone app (`ACTION_SENDTO` / `ACTION_DIAL`). This is a manual **hand-off**: PHMS sends nothing and cannot observe whether a message was sent or delivered. Opening an e-mail composer is recorded as `Composer opened (not confirmed sent)`. Text messages and calls are not recorded.
+- **Replies:** recorded by hand; nothing is received.
+- **Contacts:** the user's **doctors**. They are not designated emergency contacts, and no designee opt-in or consent exists, so `AuthorizedDesignees` stays `none` and no `DESIGNEE_SMS`/`DESIGNEE_EMAIL` delivery is ever created.
+- **Alert forwarding:** manual only, with generic text.
+- **History:** e-mail and SMS hand-offs are recorded as `Composer opened (not confirmed sent)`. The write starts before the screen can be left and finishes even if it is; a failed write is reported ("could not be added to the history") instead of hidden.
+
+**Schema decisions required (not implemented).**
+- **Designees:** account-scoped emergency contacts with per-channel opt-in and consent (for example `emergency_contacts`: owner foreign key with cascade, name, phone, e-mail, SMS and e-mail opt-in flags, consent time). This is needed before designee deliveries can be created.
+- **Durable outgoing delivery:** the existing `alert_deliveries` rows (channels `DESIGNEE_SMS`/`DESIGNEE_EMAIL`, outcome `HandedOff`) already support it, once designees exist. Automatic SMS would also need the `SEND_SMS` permission and a policy decision; an e-mail sender would need a service.
+- **Medication series:** a medication-series id (or a `medications` table) so doses of one prescription share a stable reference, MED-004 "medicine complete" can be determined, and MON-002 can compare medicines.
+
+**Tests.**
+- **Codex review follow-up (added):** `MedicationMonitoringTest` now has 25 tests. The additions cover:
+  - five accepted reminders then missed, across a simulated reboot;
+  - refused (permission lost after reservation), failed and blocked posts never counting;
+  - simultaneous and late duplicates;
+  - a crash after reservation and after posting, recovered without false counts;
+  - a dose taken or an account deleted between reservation and post, and a dose finished during the post (notification cancelled);
+  - blocked reminders never becoming missed, and the overdue limit with no Monitoring event;
+  - first-dose and successor-dose recovery with idempotent re-arming;
+  - an AlarmManager failure after commit;
+  - the periodic worker re-arming with no screen or session;
+  - bounded daily recurrence (normal, hours late, a day late, days late, boundary, end date) and one successor for concurrent late finishes;
+  - composer history as a session-bound hand-off.
+
+  `MedicationCommunicationScreenTest` adds a dose saved whose alarm fails, reported as saved and not offered for re-saving.
+- **`MedicationMonitoringTest` (original 16):**
+  - atomic status + alert + delivery;
+  - **the confirmed rollback regression** (a failed alert insert, and a failed delivery insert, leave the dose "Recorded" with no next dose);
+  - the old mapper defect and recording outside a transaction;
+  - 8 concurrent taken/missed callbacks (one transition, one alert, one next dose);
+  - the daily next dose;
+  - Alerts decoding and generic presentation; owner-notification processing; malformed missed-dose rows quarantined;
+  - account isolation; ended and replaced sessions; a logout inside the transaction committing nothing;
+  - a reminder count persisted across a reboot and missed after 5;
+  - duplicate alarms, simultaneous and late within the interval; blocked notifications missing at the window end; early and taken doses;
+  - account deletion with reminder reconciliation;
+  - old schedule rows decoding.
+- **`MedicationCommunicationScreenTest` (3):** owner-only doses, cleared on logout, an account switch and a same-account re-login; a storage failure shown and the dose kept open, then a missed dose shown in Alerts without the medicine name; Communication listing validated alerts generically, without other accounts' doctors, and cleared on logout.
+- **Migration:** `PhmsDatabaseMigrationTest` checks v11; the authentic v10 → v11 upgrade is recorded.
+
+## Increment 2 acceptance tests (`feature/integration-acceptance`, from `0372c14`)
+
+- **Matrix:** `docs/acceptance/increment2-acceptance-matrix.md`, mapping each Vital Signs, Monitoring, Medication and Communication requirement to its implementation, its tests and an honest status. No row is ticked.
+- **Demo:** `docs/acceptance/emulator-demo-checklist.md`, a reproducible emulator walkthrough with fictional data. It also lists what the demo does **not** show.
+- **Journeys:** two app-level journeys run in one `MainActivity` session, on real screens, the app's single login session and the real database. A holding WorkManager and recording notifiers keep them deterministic.
+  - **`VitalSignsMonitoringAcceptanceTest`:** an out-of-limit reading on the Vital Signs screen; reading, alert and delivery committed together; the alert on Alerts; posted by the real processor; dismissed and persisted; invisible to another account; removed by account deletion from Settings.
+  - **`MedicationMonitoringAcceptanceTest`:** a dose created on the Medication screen; its reminder fired and counted; taken (no alert, reminders stop); a second dose missed (exactly one alert, shown and posted); duplicate callbacks change nothing; invisible to another account; removed by account deletion.
+- **Defect fixed:** the dashboard's Alerts card still read "Out-of-limit readings" although it also lists missed-dose alerts since the Medication integration. It now reads "Vital and medication alerts"; the two tests that navigate by that label were updated.
+- **Test isolation, not a product defect:** the app's login session is process-wide. A test that ended while signed in, followed by out-of-band deletion of its account, left the next test signed in as a deleted account (its first reading failed a foreign-key check). The acceptance helpers now end any inherited session first and wait for the expected account. In the app, deleting an account signs out first.
+
+## Drug interactions, Stage 1: demonstration engine (`feature/drug-interactions`, from `7504e0b`)
+
+**Status.** A reusable, tested interaction-checking engine only. **Nothing is wired in:** scheduling is unchanged, there is no Verify/Cancel flow and no dose-time check, no conflict alert is recorded, and no designee is notified. MED-002, MON-001 and MON-002 stay incomplete and unticked. Room v11 is unchanged (no entity, migration or `11.json` change).
+
+**SRA check.** The 10/29/2026 SRA Increment 2 document (`CSE 3310 SRA - Increment 2 - PHMS(new).docx`) matches `requirements.md` for MED-001, MED-002, MON-001 and MON-003, with one difference:
+- **MON-002:** the SRA says "sends an immediate alert and notifies the individual **or** designees", where `requirements.md` has "to the user **and** designees". Stage 2 designee semantics must follow the SRA wording; confirm with the team.
+- **Signature:** that document's approval table lists names but contains no signature text, so its signed status could not be confirmed from the file.
+- **Data source:** neither the SRA nor the term project specification names an interaction data source.
+
+**Data: PHMS demo interactions v1 (`DemoInteractionSource`).**
+- **Contents:** an in-code fixture of exactly the four entries this contract lists under `drug_interactions` (§3.2), with their written severities:
+  - `pdi-1` aspirin + warfarin (life-threatening);
+  - `pdi-2` nitroglycerin + sildenafil (life-threatening);
+  - `pdi-3` clarithromycin + simvastatin (life-threatening);
+  - `pdi-4` ibuprofen + lisinopril (moderate).
+- **Identity:** source `phms-demo-interactions`, version `1`; entry ids are opaque and stable.
+- **Vocabulary:** the eight starter names.
+- **Wording:** display wording names the dataset and its classification only, plus "Demonstration data only. Not a medical reference and not a safety check." No mechanism, dosage or advice.
+- **Not clinically validated.** A pair it does not list is never "safe".
+- **Design difference (team approval pending):** §3.2 describes a Room `drug_interactions` table. This in-code source is a proposed alternative that avoids a v12 migration; **it does not implement that table**. The engine depends only on `InteractionSource`, so a table-backed or other source can replace it unchanged.
+
+**Explicit results (minimal contract extension).**
+- **`InteractionSource.check(pair)`** returns `InteractionLookup`. Its default implementation comes from the existing `lookup()`, so existing sources still compile. The four results:
+  - `Listed` (source-stated report);
+  - `NotListed` (both medicines known, no entry);
+  - `UnknownMedication` (a name outside the source's vocabulary);
+  - `Unavailable` (the source cannot answer; `UnavailableInteractionSource` models it).
+- **`InteractionMatcher.check(candidate, others)`** returns `InteractionCheck`: the listed findings plus the ids that were not listed, unknown, same-named, or unavailable.
+- **Outcomes**, in this order:
+  - `LIFE_THREATENING_LISTED`;
+  - `LISTED`;
+  - `UNAVAILABLE`;
+  - `INCOMPLETE` (an unknown medicine was involved);
+  - `NONE_LISTED` (every pair checked, none listed; **not** a statement of safety).
+- **`conflicts()`** remains, documented as findings-only; callers that decide anything must use `check()`.
+
+**Stable medication-series identity (no schema change).**
+- **Definition:** a series is identified by its **first dose's `care_records` row id**. A first dose stores nothing. Every successor created by `MedicationDoses.finish` stores the series it continues in its schedule JSON (`series`), so doses of one recurring medication share one id.
+- **Compatibility:** rows written before this field existed decode with the deterministic fallback "series = own row id". A recurring medication that pre-dates the field therefore starts a new series at each such dose, after which its successors keep it.
+- **Uniqueness:** row ids are unique across accounts; two medications with the same name are separate series.
+- **Scheduling:** unaffected.
+
+**Comparison (`MedicationInteractionChecker`, `ActiveMedications`).**
+- **What is compared:** one candidate series against the **same owner's** other active series. Only that owner's rows count, of kind `medication`, status `Recorded`, with a decodable schedule.
+- **Rules:**
+  - several open doses of one series count once;
+  - same-named series are reported as `sameName`, not as an interaction;
+  - a candidate is never compared with itself;
+  - another owner's dose is rejected;
+  - findings are sorted by (lower id, higher id).
+- **Privacy:** findings identify pairs by series ids and the source's classification only; names never enter event keys, `toString` output or logs.
+
+**Stage 2 integration plan (not implemented; needs the decisions below).**
+1. **MED-002 at scheduling:** in `MedicationRepository`, inside its authorized transaction, read the owner's open doses, run `MedicationInteractionChecker.check` for the new medication, and present the outcome.
+   - If a conflict is listed, show the conflict and the demo disclosure with Verify/Cancel. Verify re-runs the check inside the save transaction (the active set may have changed) and saves; Cancel saves nothing.
+   - A listed life-threatening conflict becomes `MonitoringEvent.MedicationConflict(trigger = AtScheduling(series))`, recorded through `MonitoringRecorder.recordInTransaction` in the same transaction.
+   - `UNAVAILABLE` / `INCOMPLETE` are shown as "could not be fully checked", never as safe.
+2. **MON-001 / MON-002 at dose time:** in `MedicationReminderEngine.fire`, once a dose is due, check its series in one transaction and record `MedicationConflict(trigger = AtDoseTime(doseId))` for a listed life-threatening pair.
+   - The event key and unique index make repeated alarms idempotent.
+   - It runs even while notifications are blocked.
+   - Reminders continue (`phases.md`: conflict checks must not suppress missed-dose handling).
+3. **Mapper:** `MonitoringRowMapper` gains `MEDICATION_CONFLICT` decoding in the existing columns:
+   - `sourceId` = the trigger id, `sourceRevision` = 0, `sourceCode` = the entry id;
+   - pair and trigger from the event key; the life-threatening flag from urgency;
+   - the source must be the known demo source, otherwise the row is malformed.
+
+   Owner delivery then flows through the existing worker, generic text and 24-hour expiry.
+4. **Designees (MON-002 / COMM-005):** depend on Communication (emergency contacts, opt-in, `AlertSender`). Until then the plan's designees stay `none`, and no automatic SMS or e-mail exists.
+
+**Decisions requiring team approval.**
+- the in-code demo source versus the §3.2 table;
+- the four fixtures and their "life-threatening" labels as demonstration data, and the user-facing wording;
+- the series id in the schedule JSON;
+- which conflicts require Verify (any, or only life-threatening);
+- what "Verify" means (acknowledgement, not medical clearance);
+- behavior when the source is unavailable or a medicine is unknown;
+- whether names must be chosen from the catalog for checking;
+- whether reminders continue after a dose-time conflict;
+- the MON-002 "or" versus "and" designee wording.
+
+**Tests.**
+- **JVM `DemoInteractionSourceTest` (7):**
+  - identity and the four entries;
+  - every pair in both orders, with its id, classification and disclosure;
+  - normalization;
+  - not listed versus unknown versus unavailable;
+  - matcher bookkeeping and ordering;
+  - outcomes that never become `NONE_LISTED` when incomplete;
+  - event keys and logs without names.
+- **JVM `MedicationInteractionCheckerTest` (6):** series fallback and validation; duplicate doses of one series; same-named distinct series; account separation; checking an existing dose; an unavailable source; redaction.
+- **Instrumented `MedicationSeriesTest` (3):** JSON round trip and compatibility with Mark's and the integration formats; series propagation through real successor doses, including a pre-existing row; active series read from real rows (finished, malformed and other accounts' rows excluded).
+
+## Drug interactions, Stage 2: scheduling and dose-time integration (`feature/drug-interactions-stage2`, from `99b17c7`)
+
+**Status.** The Stage 1 demonstration engine is now wired into MED-002 scheduling and MON-001 / MON-002 dose time. **This is not clinical decision support.** The only data is "PHMS demo interactions v1", the four example pairs of §3.2 (demonstration fixtures, not a medical reference). MED-002, MON-001 and MON-002 remain **incomplete and unticked**:
+- the Verify policy and data source still await team approval;
+- MON-002 / COMM-005 designee delivery does not exist.
+
+Room v11 is unchanged (no entity, migration or `11.json` change; one DAO query, `CareDao.openDoses`, was added).
+
+**Scheduling (MED-002).**
+1. **Review:** "Review and save" calls `MedicationRepository.reviewInteractions(name)`, an authorized read. It compares the proposed medicine with the account's other active series (`openDoses`, Stage 1 series identity) through the demo source, and writes nothing.
+2. **Dialog:** "Interaction check (demonstration only)" names the source and its disclosure, then shows:
+   - each listed pair with the owner's other medicine name (in-app only) and its demo classification (LIFE-THREATENING or moderate);
+   - medicines the data cannot assess;
+   - same-named schedules;
+   - "No interaction is listed in the demonstration data … This does not mean the combination is safe." when nothing is listed;
+   - when the check could not be completed, a message and no save button.
+3. **Choices:** **Cancel saves nothing.** The confirm button is "Save schedule" (nothing listed) or "Verify and save" (acknowledgment required), with the line "Verify only acknowledges this PHMS demonstration warning. It is not medical clearance…".
+4. **Save:** `MedicationRepository.scheduleDose(…, review, acknowledged)` runs in one authorized transaction:
+   - **revalidates:** it re-runs the check on current data; if anything the owner decided on changed (another series, a result, the source entry, or the candidate name), nothing is saved and `InteractionsChanged` returns the new review;
+   - **applies `InteractionPolicy`** (provisional, below);
+   - **saves the medicine**, recording `interactionAck` in its schedule JSON when acknowledged;
+   - **records alerts:** each listed **life-threatening** pair becomes `MedicationConflict(AtScheduling(new series))`, recorded through `MonitoringRecorder` (alert plus owner delivery) in the same transaction;
+   - **authorizes last:** the final session check remains the authorization point. A failure or late logout rolls the medicine and its alerts back.
+5. **After commit:** alarm scheduling and its recovery work as before, and the Monitoring worker is woken if an alert was recorded.
+
+**Provisional `InteractionPolicy` (team decision pending; one place to change).**
+
+| Outcome | Decision |
+| --- | --- |
+| `NONE_LISTED` | Save |
+| `LISTED` (moderate), `LIFE_THREATENING_LISTED`, `INCOMPLETE` (unknown medicine) | Save only after Verify |
+| `UNAVAILABLE` | Do not save; never bypassed, even when acknowledged |
+
+**Verify** is the SRA's button ("the user must verify the medicine (clear the issue)"). In PHMS it means only that the owner acknowledged a demonstration warning: never medical clearance, and PHMS never calls a medicine safe. Moderate pairs need Verify but are not sent to Monitoring (MED-002 sends life-threatening conflicts only).
+
+**Dose time (MON-001 → MON-002).**
+- **When:** `MedicationReminderEngine.fire` runs `recordDoseTimeConflicts` once a dose is due (at or after its time), before and independent of any notification logic, so it also runs while notifications are blocked.
+- **How:** in one transaction it re-reads the dose and the owner's open doses (owner from the stored row; no session), compares the dose's series with the owner's other series, and records each listed life-threatening pair as `MedicationConflict(AtDoseTime(dose))` through `MonitoringRecorder`.
+- **Idempotent:** the key `v1:conflict:dose:{dose}:pair:{low}-{high}` and the unique (owner, event key) index make repeated, concurrent or restarted callbacks record each pair once per dose.
+- **Reminders continue:** a failure is logged (no ids or names) and retried on the next callback, and the reminder lifecycle continues, including the five-accepted-reminder accounting (`phases.md`: conflict checks must not suppress missed-dose handling).
+- **Frequency:** per the SRA, a persistent life-threatening pair is alerted at each dose of each series. Whether to limit repeats is a team decision.
+
+**Persistence and display (existing tables).**
+- **Columns:** `MonitoringRowMapper` persists `MEDICATION_CONFLICT` with:
+  - `sourceId` = the trigger id (series id at scheduling, dose id at dose time), `sourceRevision` = 0;
+  - `sourceCode` = `source/version/entry` (`/` cannot occur in a token);
+  - pair and trigger in the event key; the life-threatening flag as urgency (`URGENT`).
+- **Strict decoding:** the source must be known (the demo source), the entry must exist with the same classification, urgency must match, the trigger id must match the key, the pair must be canonical, and the key must round-trip. Anything else is malformed: hidden, its delivery quarantined, never sent.
+- **Alerts screen:** "Medication conflict: PHMS demo interactions v1 (demonstration data, not a medical reference) reported a conflict between two of your medications when a medicine was scheduled / at a scheduled dose time. The source classifies it as life-threatening." No medicine names.
+- **Notification:** owner-local delivery uses the existing worker, generic text, permission handling and 24-hour expiry.
+
+**Designees.** MON-002 says the system "notifies the individual **or** designees" (SRA wording; `requirements.md` says "and"). No designee delivery exists: plans use `AuthorizedDesignees.none`, and no SMS or e-mail is sent.
+
+**Tests.**
+- **JVM `ConflictAlertMapperTest` (3):** round trip for both triggers with stable ids only; 12 malformed or unverifiable rows rejected and foreign sources not persistable; Alerts wording naming the demo source.
+- **Instrumented `MedicationInteractionIntegrationTest` (13):**
+  - every demo pair in both orders at scheduling;
+  - Verify saving life-threatening pairs atomically with an alert and delivery; no save without acknowledgment, and none on Cancel;
+  - moderate pairs needing Verify without an alert;
+  - none-listed saved directly;
+  - unknown medicines needing acknowledgment, and an unavailable source never saving;
+  - revalidation when medicines change while the dialog is open;
+  - rollback on a failed alert insert and on a late logout;
+  - account separation, ended and replaced sessions;
+  - the dose-time event with the reminder still posting and counting;
+  - idempotence over concurrent and repeated callbacks;
+  - the dose-time check while notifications are blocked, with owner isolation;
+  - conflict deliveries waiting while permission is denied, then posted generically;
+  - account-deletion cleanup.
+- **`MedicationInteractionScreenTest` (2):** the review on the real screen (classification, source, Verify meaning; Cancel saves nothing; Verify saves and alerts; the Alerts screen without names); an unavailable check offering no save button.
+- **Existing tests:** they now schedule through the checked path (`scheduleAcknowledged` test helper; production has no unchecked save).
+
+**Team decisions outstanding.**
+- the Verify policy, including for moderate pairs and unknown medicines;
+- whether an unavailable source should block;
+- the in-code demo source versus the §3.2 table;
+- the four fixtures and their labels;
+- repeated dose-time alerts for persistent pairs;
+- MON-002 "or" versus "and" designees;
+- whether names must be chosen from the catalog for checking.
+
+### Stage 2 corrections after the Codex review
+
+- **Unavailable always wins (HIGH 1).**
+  - **Precedence:** `InteractionCheck.Outcome` precedence is now explicit: `UNAVAILABLE` > `LIFE_THREATENING_LISTED` > `LISTED` > `INCOMPLETE` > `NONE_LISTED`. A single unavailable comparison makes the whole check unavailable, whatever else was found.
+  - **Dialog:** it still shows the findings obtained and lists "Could not be checked right now: …", with the demonstration disclaimer. It offers **no** "Save schedule" or "Verify and save", only Cancel and "Check again" (a fresh review).
+  - **Enforcement:** `scheduleDose` enforces the same rule inside the authorized transaction, independently of the UI (`CheckUnavailable`, even when acknowledged).
+- **One authoritative evaluation in the save (HIGH 2).**
+  - **One lookup round:** `scheduleDose` performs exactly one interaction evaluation inside the transaction and compares it with the displayed review: every other series' result, the source entries and classifications, the unavailable and unknown sets, and the candidate name. A stale approval returns `InteractionsChanged` and saves nothing.
+  - **Same findings for alerts:** after the insert, the validated findings are re-keyed to the new series id (`InteractionReview.lifeThreateningFindingsFor`, canonical pair order) and recorded through `MonitoringRecorder` in the same transaction. **The source is not queried again.**
+- **Durable dose-time checks (HIGH 3), no schema change.**
+  - **State:** each dose's MON-001 / MON-002 check lives in its schedule JSON (`DoseCheck`):
+    - `pending` (required, not yet performed);
+    - `failed` (attempts, last attempt, retry time: some comparison was unavailable);
+    - `checked` (every comparison answered; **not** a safety statement).
+
+    "Not yet due" is derived from the dose time.
+  - **Why it can't be lost:** the JSON outlives the reminder status, because finishing a dose changes only `status`, and dose rows are deleted only with their account.
+  - **Writes:** the check changes only through a compare-and-set that, unlike reminder writes, does not require `Recorded` (`CareDao.updateDoseCheck`). It changes in the same transaction as the conflict events it records, so an alert-write failure rolls back and leaves the check pending, and a check is never marked done without its alerts.
+  - **New doses:** first doses and successors start `pending`.
+  - **Legacy rows:** rows without the field are pending if open, and not required if already finished (they pre-date checks).
+  - **Strict decoding:** unknown states or missing fields make the schedule malformed.
+- **Recovery.**
+  - **The runner:** `DoseInteractionChecks.run` is used by the reminder engine on every callback, in any dose status, before the reminder logic, which then re-reads the row.
+  - **The sweep:** `sweep` (paged by id, so waiting retries never hide due rows) runs at app start, after `BOOT_COMPLETED` and from the existing 15-minute WorkManager maintenance. A dose taken or missed before its first alarm is therefore still checked when due.
+  - **Retries:** unavailable results retry with backoff of 15 min doubling to 24 h, never a tight loop. Repeats are idempotent (event key dose + pair, unique index; the compare-and-set loser rolls back).
+  - **No new events after completion:** a `checked` dose is never checked again, so even a medicine added later produces no further event for that dose.
+  - **Lifecycle unchanged:** reminder counts, overdue handling and taken/missed transitions are unchanged.
+- **Writer and reader share one validation (MEDIUM).**
+  - **Shared check:** `MonitoringRowMapper.verifiedClassification` (known source, existing entry, the entry's own classification) is used by both the conflict writer and the decoder.
+  - **Before insert:** the writer rejects an unknown entry or a mismatched classification before any alert or delivery is inserted, and urgency is derived from the validated classification.
+  - **Result:** nothing malformed is committed and then quarantined.
+- **Device evidence:** `docs/verification/dose-check-recovery/`. Two conflicting demo doses were committed (one taken before its time) with no alarm; a later app start's sweep completed both checks with one dose-time alert, and a restart added nothing. A real reboot was not tested.
+
+**Current policies, unchanged and awaiting team agreement.**
+- **Active series:** the owner's medication series that have an **open** (`Recorded`) dose at the moment a check runs. Several open doses of one series count once.
+  - **Future scheduled medicines:** a medicine whose next dose is in the future is active (its series has an open dose).
+  - **Completed series:** a series with no open dose (taken, missed or overdue, and no successor) is not active.
+  - **Dose time:** a dose's check compares against the series active **when the check runs**. A delayed check (for example after a dose was taken early, or when the device was off) uses the active set at that later time.
+- **Demonstration only:** the classifications are the four §3.2 demo fixtures, not clinical facts. "Checked" and "no interaction listed" never mean safe.
+- **Verify:** it acknowledges a demonstration warning; it is not medical clearance.
+- **MON-002 wording:** "notifies the individual **or** designees" (SRA) versus "and" (`requirements.md`) is unresolved.
+- **Data source:** the in-code demo source versus the planned `drug_interactions` table (§3.2) is unresolved.
+- **Designees:** automatic designee delivery (SMS, e-mail, `AlertSender`) is not implemented.
+
+**Tests added.**
+- **JVM `InteractionPrecedenceTest` (2):** life-threatening, moderate or unknown plus unavailable, and a fully unavailable source, all `UNAVAILABLE` with findings kept; the explicit precedence order.
+- **JVM `ConflictAlertMapperTest` (+2):** the writer rejecting unknown entries and mismatched classifications; every entry round-tripping with the right urgency; bounded backoff.
+- **`MedicationInteractionIntegrationTest` (+3):**
+  - partly unavailable checks never scheduling, with nothing written and findings kept;
+  - a retried review after the source returns;
+  - a changing source: a conflict introduced or removed between review and save is never accepted; exactly one lookup round inside the save; exactly the expected alert with the real series id.
+- **`DoseTimeCheckTest` (8):**
+  - pending → checked with no repeat;
+  - unavailable at dose time with backoff, then checked;
+  - an alert-write failure in the terminal (missed) callback leaving the check pending and the missed dose intact, then recovered;
+  - doses taken or missed before their first callback;
+  - interruption before and after the check, simulated reboot and the periodic worker;
+  - concurrent runners;
+  - ownership, legacy rows, strict decoding and account deletion;
+  - reminder accounting unchanged.
+- **`MedicationInteractionScreenTest` (+1):** a partly unavailable review showing the finding and the unchecked medicine, no save button, and saveable only after "Check again" succeeds.
+
+## Designee Delivery Stage 1: planning and handoff logic (`feature/designee-delivery`, from `95c73a8`)
+
+Reusable, schema-free logic for delivering Monitoring alerts to designees (emergency contacts). **Nothing is connected to a screen, no contact is stored, and nothing is sent.** Production callers still pass `AuthorizedDesignees.none`, so behavior in the app is unchanged. Room v11 is unchanged and still provisional. No dependency, permission or migration was added.
+
+**What the SRA requires, and what it allows.**
+- **The requirements:**
+  - MON-002 says the system "notifies the individual **or** designees".
+  - MON-003 ("notifies the designees"), MON-004 ("sent to designees through Communication") and COMM-005 ("to the user's designees through e-mail and text message … The alert is delivered to the designees") say "and" or name designees directly.
+  - `requirements.md` says "and" for MON-002 too. The discrepancy is still open for the team.
+- **The device-app constraint:** Objective 4 says the device's own e-mail, SMS and phone apps are used. The constraints say the emulator "cannot place real phone calls or send real text messages, so these are demonstrated by opening the correct app with the information filled in". Stage 1 therefore implements a **user-initiated handoff** to those apps, not automatic sending.
+- **Consent:** designees having "agreed to receive alert messages" is an SRA *assumption*. The per-channel consent and revocation modeled here are our proposal.
+
+**Four different things.** PHMS can truthfully claim only the first:
+
+| Term | Meaning | Observable by PHMS? |
+| --- | --- | --- |
+| Composer opened (`HANDED_OFF`) | Android started an SMS or e-mail app, or asked the user to choose one, with the message filled in | Yes: the only state recorded |
+| Sent | The user pressed Send in that app | No |
+| Delivered | The carrier or mail server accepted it for the recipient | No |
+| Received / read | The designee saw it | No |
+
+`DeliveryOutcome.HandedOff` now documents exactly the first row. If automatic SMS (`SEND_SMS`) is ever approved, "accepted by the SMS service" would need its own outcome. There is no "sent", "delivered" or "received" state anywhere.
+
+**Per-designee planning (`AuthorizedDesignees`, `EventDeliveryPlan`).**
+- **Per-contact channels:** `AuthorizedDesignees` now carries the channels each contact may receive (`channelsByContact`), so SMS and e-mail are independent per contact. The old `fromOwnerScopedQuery(ownerId, ids)` factory and the shared channel set are removed. **No factory accepts bare contact ids:** an in-memory id is never proof of ownership.
+- **The only constructor:** the only non-empty constructor is `AuthorizedDesignees.resolve(directory, event, policy, missedDoseCause)`. It reads the event's **persisted owner's** contacts from an owner-scoped `DesigneeDirectory`, never the session, and keeps a channel only if `DesigneeEligibility` allows it.
+- **Exclusions:**
+  - a contact returned for another owner;
+  - an invalid id;
+  - the same id returned with different values (fail closed).
+
+  Two contacts sharing a number or address (case-insensitively for e-mail) give that channel only to the lowest contact id, so one address gets one delivery.
+- **The plan:** `EventDeliveryPlan.forEvent(event, designees)` keeps the owner's `LOCAL_NOTIFICATION|owner` first and unchanged, then one delivery per contact channel (`DESIGNEE_SMS|contact:{id}`, `DESIGNEE_EMAIL|contact:{id}`). Identities and rows contain only the opaque contact id, never a number or address.
+- **Recording:** `MonitoringRecorder.recordInTransaction(database, event, directory, …)` resolves designees inside the event's own transaction and records everything through the existing path. It has no production caller yet. A directory failure rolls the source change back, to be retried.
+
+**Eligibility (`DesigneeEligibility`, `DesigneeAlertPolicy`).** One rule is used both at planning and again immediately before a handoff. It fails closed, in this order:
+1. **Ownership:** the contact exists for the persisted owner under that id. Otherwise `DESIGNEE_NOT_AUTHORIZED`.
+2. **Revocation:** the contact is not revoked. Otherwise `DESIGNEE_OPTED_OUT`.
+3. **Consent:** the channel's consent was recorded **at or before the alert's detection time**. Otherwise `DESIGNEE_OPTED_OUT`, so there is **no historical backfill**, even for a contact who is re-consented later.
+4. **Destination:** a valid destination exists. Otherwise `NO_ADDRESS_FOR_CHANNEL`.
+   - **SMS:** canonical E.164 that is valid under libphonenumber, with no extension.
+   - **E-mail:** the app's existing e-mail rule, one `@`, at most 254 characters.
+
+Which events reach designees:
+
+| Event | Designees? |
+| --- | --- |
+| Vital out-of-limit | Yes |
+| Life-threatening (demonstration) conflict | Yes |
+| Moderate demonstration conflict | **No** |
+| Missed dose, reminders unanswered (`NOT_ACKNOWLEDGED`) | Yes |
+| Missed dose, self-reported | Only if `DesigneeAlertPolicy(selfReportedMissedDoses = true)`: **off, a team decision** |
+| Missed dose, cause unknown | No |
+
+Deliveries are planned only when an alert is first recorded: adding a designee never creates deliveries for earlier alerts.
+
+**Handoff (`DesigneeHandoffProcessor`).** It works on the one Monitoring outbox through `DesigneeDeliveryAttempts`. The Room implementation, `RoomDesigneeDeliveryAttempts`, is a thin adapter over `AlertDeliveryStore` with the same generation, lease, compare-and-set and completion rules. **There is no second queue.** Steps:
+1. **Read:** the delivery must be a designee delivery whose persisted owner is the viewer. Otherwise `NOT_FOUND`, with no claim. Owner notifications are never claimed here, and the adapter returns one unspent if asked.
+2. **Claim:** with a 60-second lease. A second tap gets `IN_PROGRESS`.
+3. **Final checks**, after the last suspending reads:
+   - the coroutine is still active;
+   - this is still the current attempt, with an unexpired lease at a freshly sampled time;
+   - the contact is re-read from the directory with the persisted owner, and eligibility is re-applied.
+4. **Launch:** the injected `ComposerLauncher` is called synchronously. `AndroidComposerLauncher` needs a resumed `Activity` and uses `ACTION_SENDTO` with `smsto:` or `mailto:`, one URI-encoded recipient and the generic text. It cannot run from WorkManager, and nothing is opened in the background.
+
+| Result | Delivery row afterwards |
+| --- | --- |
+| `ComposerOpened` | `COMPLETED / HANDED_OFF` (recorded even if the caller is cancelled after the launch) |
+| `ComposerOpenedNotRecorded` | Still `IN_FLIGHT`; offered again after the lease expires (at-least-once) |
+| `NoCompatibleApp` | Released to `PENDING`, **no attempt spent**; can be retried |
+| `NotStarted` (screen not resumed, launcher threw, or cancelled before the launch) | Released to `PENDING`, no attempt spent |
+| `NotAuthorized(DESIGNEE_NOT_AUTHORIZED / DESIGNEE_OPTED_OUT)` | `SKIPPED` with that code; nothing opened |
+| `InvalidDestination` | `SKIPPED / NO_ADDRESS_FOR_CHANNEL`; nothing opened |
+| `Unavailable(NOT_FOUND / IN_PROGRESS / ALREADY_FINISHED / NOT_DUE / LEASE_LOST)` | Unchanged (a lost lease is released if still ours) |
+| `StorageFailure` | Nothing opened. A claim already made is released if possible, otherwise bounded by the lease |
+
+- **No indefinite claim:** cancellation or a storage failure before the launch releases the claim, and a process death leaves it to the 60-second lease. As the existing rules already require, an expired lease counts as an attempt made (its outcome is unknown), so repeated abandonment ends in `EXHAUSTED` under the retry policy.
+- **The small extension:** `DeliveryRules.release` and `AlertDeliveryStore.release` take a `restoredFailure`. Designee handoffs record `TIMEOUT` (their only earlier attempts are expired leases). Owner notifications keep `NOTIFICATIONS_BLOCKED`, and their behavior is unchanged.
+- **Storage failures:** reported as `MonitoringStorageUnavailable`, which the adapter translates from SQLite exceptions. They are distinct from failed handoffs.
+
+**Message text (`DesigneeMessageText`).**
+- **Content:** identical for every alert, account and contact. It is written in the first person, because the user sends it from their own phone or mail account and the recipient can see who it is from.
+- **What it leaves out:**
+  - the alert type;
+  - any medicine, dosage, measurement, unit or threshold;
+  - any time, account or id;
+  - any digits, other contacts, or a claim that an interaction was verified.
+- **What it says:** that it contains no health details, and (by e-mail) that PHMS is a student demonstration app, not a medical service, and does not contact emergency services.
+- **Logging:** `DesigneeContact`, `ComposerRequest` and eligibility decisions print no destination or text, and nothing logs them.
+- **Team decisions:** the wording, and whether the user's name or the alert category may appear.
+
+**Tests.**
+- **JVM `DesigneePlanningTest` (10):**
+  - SMS-only, e-mail-only, both and neither;
+  - revoked, foreign (including a leaky directory) and invalid-id contacts;
+  - invalid and missing numbers and addresses, per channel;
+  - duplicate rows, inconsistent duplicates and shared destinations;
+  - every eligible and ineligible event type, including the self-reported switch;
+  - consent after the event (no backfill, per channel);
+  - the owner plan unchanged, and no destination in identities;
+  - directory failures propagating;
+  - redacted `toString`.
+- **JVM `DesigneeHandoffProcessorTest` (12)**, against an in-memory outbox applying the same `DeliveryRules`:
+  - opened → `HANDED_OFF` (never sent), with the request content and repeat processing;
+  - no compatible app, not started and a throwing launcher spending nothing;
+  - revocation, a withdrawn channel, an edited address, re-consent after the event, and deletion between planning and handoff;
+  - a foreign contact under the right owner, including with a leaky directory;
+  - another viewer, and an owner notification, untouched;
+  - a second tap;
+  - an expired lease, a reclaimed lease and a stale-generation result;
+  - process death bounded by the lease and the budget;
+  - cancellation before the launch, and completion after a post-launch cancellation;
+  - storage failures in each phase;
+  - account deletion before the final check.
+- **JVM `DesigneeMessageTextTest` (2):** the privacy word and digit checks, and the disclaimers.
+- **Existing JVM tests:** updated to the new factory. Their assertions are unchanged.
+- **Instrumented `DesigneeHandoffRoomTest` (7, real Room, in-memory):**
+  - per-channel rows with `contact:{id}` and no destination stored;
+  - duplicate recording and a contact added later adding nothing;
+  - a directory failure rolling the recording back;
+  - a handoff completing `HANDED_OFF`, while the owner worker posts only the owner notification and leaves designee rows untouched;
+  - revocation recorded as `SKIPPED / DESIGNEE_OPTED_OUT`;
+  - a renamed-table storage failure opening nothing, then recovering;
+  - no compatible app leaving the row `PENDING` with 0 attempts;
+  - the composer intents (`ACTION_SENDTO`, one encoded recipient, the generic text).
+
+**Still missing (COMM-005 and the designee parts of MON-002/003/004 stay unticked).**
+- **Contact storage:** an emergency-contact table or `care_records` rows implementing `DesigneeDirectory`. **Pending a decision with Prabin (schema) and Mark (`care_records` and Communication).**
+- **Contact screens:** emergency-contact management, with consent capture and revocation.
+- **Wiring the callers:** Vital Signs, missed doses with their cause, and conflicts must pass a real directory to `MonitoringRecorder`.
+- **The Alerts-screen handoff:** listing pending designee handoffs, the tap → `AndroidComposerLauncher`, and showing results honestly ("Opened your messaging app. PHMS cannot confirm it was sent.").
+- **A relevance window:** whether pending designee deliveries expire, like the owner's 24-hour rule.
+- **Automatic delivery:** none, by design under the SRA's device-app constraint. Automatic SMS would need `SEND_SMS`, explicit approval and a new outcome; backend e-mail is out of scope (secrets, cost).
+
+## Designee Delivery Stage 2: emergency contacts (`feature/designee-delivery`, over `a42c6c1`)
+
+Emergency contacts (designees) are stored, managed on an Emergency Contacts screen, and served to Monitoring through `RoomDesigneeDirectory`. **No Monitoring event producer uses the directory yet and there is no Alerts-screen handoff, so no alert ever reaches a contact. Contact management alone does not demonstrate alert delivery.** Room v11 is unchanged (no schema, migration or exported-schema change). The only DAO change is new owner-scoped queries. No dependency or permission was added.
+
+**Why `care_records` is safe for this.** I checked every reader of the table before using it:
+- **Ownership:** rows already have an owner `userId` with a foreign key that cascades on account deletion.
+- **Stable ids:** the id is `AUTOINCREMENT`, so it is **never reused**. A pending `contact:{id}` delivery can therefore never be redirected to a contact created later.
+- **No interference:** every Medication query filters `kind = 'medication'`, Communication reads only its own kinds, and the background reminder paths check `kind` before acting. A `designee` row is invisible to all of them, and a test proves medication status and detail writes cannot touch one, even by id.
+- **Other modules:** Data Maintenance backup and restore and Search do not read `care_records`. Contacts are therefore **not** in the encrypted backup, a known limitation and a decision for Prabin.
+- **Doctors:** they stay in their own table and are never designees.
+
+**Storage format (kind `designee`, format 1).**
+- **Columns:** `title` is the fixed text "Emergency contact", so no name sits in a generic column. `status` is `Active` or `Revoked`, mirroring the JSON.
+- **The `details` JSON:** exactly these keys: `v`, `name`, `phone` (canonical E.164 or null), `email` (or null), `smsConsentAt`, `emailConsentAt`, `revokedAt`, `revision`.
+- **Strict decoding**, which fails closed:
+  - an unknown or missing key, a wrong type or an unsupported version;
+  - an invalid name, number or address, or no destination at all;
+  - consent without its destination, or a revoked contact that still has consent;
+  - a status mismatch, or text that is not exactly the canonical encoding.
+
+  A malformed row is never in the directory, so it is never used for delivery. The screen lists it as unreadable and offers only Delete.
+- **Concurrent edits:** every write is an owner-scoped compare-and-set on the stored text and status, with a `revision` the screen must echo back. A concurrent edit is reported as "changed", and nothing is written.
+- **What Monitoring stores:** event keys and delivery rows still hold only `contact:{id}`. Destinations are never stored there.
+
+**Validation (`DesigneeValidation`, pure).**
+- **Name:** required, at most 80 characters, no control characters.
+- **Destinations:** at least one of phone or e-mail.
+  - **Phone:** the app's existing per-region phone rule, stored as E.164; an extension is rejected for SMS.
+  - **E-mail:** the existing e-mail rule plus Stage 1's single-`@` and length checks.
+- **Consent:** a channel's consent needs a valid destination for it.
+- **Duplicates:** another contact of the same account with the same number, or the same address ignoring case, is refused. Revoked contacts count too, so the owner edits or deletes that one instead. Accounts are independent.
+- **Limit:** at most 20 contacts.
+
+**Consent and revocation.** Consent is the owner's confirmation that the person agreed. PHMS records the time and **does not verify the agreement**, and the screen says so.
+
+| Action | Effect |
+| --- | --- |
+| Add with a box checked | That channel's consent starts now |
+| Edit, name only | Consent times kept |
+| Edit to a new number or address | That channel's consent restarts now (if re-confirmed) or ends |
+| Uncheck a channel | That channel is withdrawn |
+| Revoke | `revokedAt` set, both consents cleared; the contact is kept |
+| Edit a revoked contact with a box checked | Restores it, with consent starting now; without any box it stays revoked |
+| Delete | The row is removed; its id is never reused |
+
+Under Stage 1's rule (consent must predate the alert, and the contact is re-checked just before a handoff), **deliveries created before** a revocation, an address change, a restoration or a deletion are skipped, not handed to the new state:
+- revoked or re-consented: `DESIGNEE_OPTED_OUT`;
+- deleted: `DESIGNEE_NOT_AUTHORIZED`.
+
+A rename does not affect them. New alerts use the contacts as they are when recorded, and there is no backfill.
+
+**Session and account isolation.**
+- **The repository:** `DesigneeRepository` is bound to one login (`SessionBinding`, recreated per login in `MainActivity`). Reads are session-tagged snapshots shown through `SessionDisplay`, so after logout or an account switch nothing is rendered and a stale login observes nothing.
+- **Writes:** every write checks the session before and at the end of its Room transaction. A session that ends inside the transaction rolls the write back.
+- **Owner scoping:** every query has `userId` and `kind` predicates. Another account's id is "not found" for edit, revoke and delete.
+- **The directory:** `RoomDesigneeDirectory` has no session. It is meant for the recording transaction and the handoff re-check, and always uses the alert's persisted owner.
+
+**Screen.** The drawer's "Emergency Contacts · Coming soon" item is now a working destination. It provides:
+- a list of contacts (name, number, address, per-channel status, revoked state) and an empty state;
+- add and edit forms using the shared phone field, with field errors;
+- two per-channel consent checkboxes, each with an explanation that PHMS does not verify the agreement;
+- Revoke and Delete confirmation dialogs.
+
+It states that saving a contact sends nothing, and it opens no app.
+
+**Tests.**
+- **JVM `DesigneeValidationTest` (5):**
+  - SMS-only, e-mail-only, both, and no consent;
+  - every field error, including consent without a destination;
+  - the consent-time rules;
+  - redacted `toString`;
+  - phone fields shown back for editing.
+- **Instrumented `DesigneeStorageTest` (8):**
+  - add, list, edit, revoke, restore and delete with consent times, and stale revisions;
+  - invalid input, duplicates (per account, including revoked contacts) and the 20-contact limit;
+  - 19 malformed or unsupported JSON variants plus status, title and kind mismatches; unreadable rows listed but never in the directory;
+  - cross-account and stale-session isolation, and a final-check rollback;
+  - account deletion cascading, with Medication, Communication and doctor data unaffected;
+  - pending deliveries after a rename, an address change, revocation and deletion, plus new alerts and no id reuse;
+  - directory storage failures;
+  - a v11 file built from `11.json` opening without migration with contacts added and persisted, and a v10 file upgrading and storing contacts.
+- **Instrumented `EmergencyContactsScreenTest` (3):** the empty state, validation and consent errors, e-mail-only save; add, edit, revoke and delete through the dialogs; a duplicate refused; nothing shown after logout.
+- **Instrumented `EmergencyContactsNavigationTest` (1):** the drawer opens the screen, a contact is saved, and logout hides it.
+
+**Blockers before alerts reach contacts (Stage 3).**
+- **Producers:** pass `RoomDesigneeDirectory` to `MonitoringRecorder` from Vital Signs (Sabik), missed doses with their `MissedDoseCause`, and conflicts. The Medication call sites are Mark's code, and the self-reported policy needs a team decision.
+- **Alerts screen:** list pending designee handoffs, launch `AndroidComposerLauncher` on tap, and word the results honestly.
+- **Open decisions:**
+  - whether contacts belong in the encrypted backup (Prabin);
+  - whether Communication should list emergency contacts for manual text and call (Mark, COMM-003);
+  - a relevance window for pending designee deliveries;
+  - the final message wording;
+  - MON-002 "or" versus "and".
+
+## Designee Delivery Stage 3: Monitoring producers create designee deliveries (`feature/designee-delivery`, over `28190ca`)
+
+Every production Monitoring producer now plans designee deliveries from the real `RoomDesigneeDirectory`. **The rows are PENDING handoffs in the existing `alert_deliveries` outbox. Nothing opens, sends or delivers them yet:** the Alerts-screen handoff is the next stage, and the owner worker never touches designee rows. An outbox row is not a sent message. Room v11 is unchanged, and no dependency or permission was added.
+
+**Which events create designee deliveries:**
+
+| Producer (all call sites) | Designee rows? |
+| --- | --- |
+| Vital Signs: a new out-of-limit reading (`VitalSignsService.record`) and an edit that enters the out-of-limit state (`edit`) | Yes |
+| Vital Signs: a normal reading, or an edit that stays out of limits | No (no event, as before) |
+| Missed dose after five accepted, unanswered reminders (`MISSED_UNACKNOWLEDGED`, reminder engine → `MedicationDoses.finish`) | Yes |
+| Missed dose recorded by the user (`markMissed`, `MISSED_SELF_REPORTED`) | No: owner alert only, until the team approves `DesigneeAlertPolicy(selfReportedMissedDoses = true)` |
+| Overdue dose (fewer than five reminders delivered) | No (no Monitoring event at all, unchanged) |
+| Life-threatening demonstration conflict at scheduling (`scheduleDose`) | Yes |
+| Life-threatening demonstration conflict at dose time (`DoseInteractionChecks.run`, also used by the sweep and the reminder engine) | Yes |
+| Moderate demonstration conflicts | No (never recorded as alerts) |
+
+The conflict classifications are still PHMS's four demonstration pairs, not clinical facts. A designee row for a conflict means "a demonstration warning was recorded", nothing more.
+
+**How it is wired.**
+- **Vital Signs:** the transaction-bound writer gains `MonitoringEventWriter.designeesFor(event)`. The default is none, for writers without a directory. In `VitalSignsRepository` it resolves through its injected directory (default `RoomDesigneeDirectory`), with the writer's guard (thread, open transaction, current session) before and after. `Mon004Recording` uses the writer's designees unless given some explicitly.
+- **Medication:** `MedicationDoses.finish`, `MedicationRepository` and `DoseInteractionChecks` take a `DesigneeDirectory` (default `RoomDesigneeDirectory`). They record through `MonitoringRecorder.recordInTransaction(database, event, directory, missedDoseCause = …)`. `finish` derives the cause from the stored status (`MISSED_UNACKNOWLEDGED` → `NOT_ACKNOWLEDGED`, otherwise `SELF_REPORTED`).
+- **Unchanged:** reminder counting, overdue handling, dose-check state and the interaction logic.
+- **One queue:** no production path builds an owner-only plan any more, and there is still one queue.
+
+**Guarantees.**
+- **Persisted owner:** contacts are resolved for the event's owner. That is the stored row's `userId` for background reminders and dose checks, which use no login, and the authorized session's account for interactive saves, whose final session check still guards the transaction.
+- **Same transaction, consistent snapshot:** contacts are read inside the transaction that records the alert and its deliveries. Room write transactions are serialized, so a concurrent contact edit commits entirely before or after and cannot interleave.
+- **Atomic:**
+  - a directory failure (`MonitoringStorageUnavailable`) or a delivery-insert failure rolls back the reading, dose status, successor dose, new medicine or dose-check state together with the alert;
+  - Vital Signs reports it as `Failed` (newly mapped), and Medication callers already treat it as a storage failure;
+  - a logout after the designee rows are written still rolls everything back.
+- **Eligibility:** Stage 1's rule at the event's detection time:
+  - per-channel consent recorded at or before detection;
+  - revoked, deleted, foreign and malformed contacts excluded;
+  - one delivery per contact and channel, and one per shared address.
+- **No backfill:** contacts added later never receive earlier alerts. Later revocation, deletion, address change or re-consent is enforced again at handoff (Stage 2).
+- **Deduplication:** unchanged (owner + event key; event + channel + recipient). Repeated callbacks, duplicate finalization, the sweep and repeated dose checks add no rows.
+- **Privacy:** rows contain only `contact:{id}`, never a number, address or name.
+- **Owner notifications:** unchanged; the worker posts exactly the owner rows, and designee rows stay untouched.
+- **Account deletion:** cascades contacts, alerts and deliveries.
+
+**Tests.** Instrumented `DesigneeProducersTest` (10, real in-memory Room, real directory):
+- **Vital Signs:**
+  - normal versus out-of-limit;
+  - SMS-only, e-mail-only and both, with revoked, malformed and foreign contacts excluded and no contact data in Monitoring rows;
+  - edit transitions;
+  - no contacts, and the owner worker unchanged;
+  - rollback on a directory failure, a delivery-insert failure and a logout after the designee inserts, plus a stale login after an account switch.
+- **Missed doses:**
+  - five unanswered reminders, then missed, with repeated callbacks and duplicate finalization adding nothing;
+  - self-reported and overdue doses excluded;
+  - a missed transition rolled back by a directory failure, then recovered.
+- **Conflicts:**
+  - a life-threatening scheduling conflict included, a moderate one excluded, and a failed lookup saving neither the medicine nor its alert;
+  - a life-threatening dose-time conflict, with the check left pending on failure, then checked once with no duplicates from repeat runs or the sweep.
+- **Accounts and timing:** consent after detection not planned; no backfill; accounts never share contacts; deletion cascades.
+
+**Still not done:** the Alerts-screen handoff (listing pending designee rows, opening the composer, honest result wording). COMM-005 and the designee parts of MON-002 to MON-004 stay unticked.
+
+### Stage 3 corrections after the Codex review
+
+**HIGH: an old delivery could reach a replacement address.**
+- **The gap:** with timestamps only, an address changed and re-consented at the alert's own detection millisecond, or after the clock moved back, still satisfied "consent at or before detection". The old `contact:{id}` delivery would then have been handed to the new address.
+- **The fix, durable invalidation in Room v11:**
+  - Every contact mutation in `DesigneeRepository` finalizes, **in its own transaction**, that contact's outstanding (PENDING or IN_FLIGHT) designee deliveries (`AlertDeliveryStore.invalidateDesignee`, `DeliveryRules.invalidate`).
+  - It does so only on the affected channels: a channel counts as affected when its destination, consent time or the revocation changed. A rename affects none and rewrites nothing.
+  - **Codes:** revocation, consent change and address change give `SKIPPED / DESIGNEE_OPTED_OUT`; deletion gives `SKIPPED / DESIGNEE_NOT_AUTHORIZED`. These are existing skip codes; the only rule change is that they may now be recorded without an attempt (generation 0), as `EXPIRED` already could. There is no new state or column.
+  - **Unchanged rows:** completed handoffs and owner notifications are never touched, and identities are unchanged. Deliveries are scoped through the parent alert's owner, so another account's rows are never affected.
+- **The timestamp rule remains** as a second check, but correctness no longer depends on the clock: revocation followed by re-consent, at any time, never revives an earlier delivery.
+
+**Concurrent edit and handoff: the synchronization boundary.** The database alone cannot order a contact edit against an external Android activity launch, so there is an explicit in-process gate (`DesigneeMutationGate`, one `Mutex`):
+- **The handoff** claims first, outside the gate, so a second tap still returns `IN_PROGRESS` immediately. It then holds the gate from its final reads (contact, then delivery) through the synchronous launch and the recorded result.
+- **Contact mutations** hold the same gate around their whole transaction, including the invalidation.
+
+A handoff requested for a row already invalidated this way reports `NotAuthorized(code)` (the contact changed, was revoked or was deleted), not "already finished", so the Stage 4 screen can say why.
+
+So exactly one of two orders happens:
+1. **The edit commits first.** The handoff's final delivery read sees the row invalidated and opens nothing (`NotAuthorized`). This holds even for an IN_FLIGHT claim: the edit finalizes it.
+2. **The handoff runs first.** It opens the composer with the earlier, still-consented destination and records `HANDED_OFF` before the edit can begin. The edit then leaves that completed row as it happened.
+
+**Remaining limits, stated rather than claimed away:**
+- The gate is per process. PHMS is the only writer of contacts and has one process, so this covers every path today.
+- The gate cannot stop what the user does *inside* an already-opened composer (that is outside PHMS).
+- A crash after the launch but before the result is recorded leaves an IN_FLIGHT row that a later edit invalidates. That is at-least-once and truthful: nothing is ever recorded as sent.
+
+**MEDIUM: Medication rollback tested at the designee-insert boundary.** A real SQLite trigger aborts the first *designee* `alert_deliveries` insert, after the alert and the owner delivery were inserted. The tests prove:
+- **Missed dose** (reminder engine, daily schedule): the dose status, alert, owner and designee rows, and successor dose all roll back, and the reminder count is kept. The retry records exactly one event, one set of three deliveries and one successor; repeats add nothing.
+- **Dose-time conflict:** the alert and its rows roll back and the check stays `pending`. After the dose is finalized (taken), the production sweep (`MedicationReminderEngine.sweepDoseChecks`) records it once and marks it checked, with no duplicate on a second sweep.
+- **A contact edit racing a missed-dose transaction** waits for it (Room serializes the writes). The alert is planned from the pre-edit snapshot, and the edit then invalidates only the changed channel.
+- **An account switch during a Medication save,** after its designee rows were written, commits nothing. A stale login's self-reported miss is refused.
+
+**LOW:** the emulator checklist now states consistently that Stage 3 creates PENDING designee SMS and email handoff rows, exposes no composer action, sends or confirms nothing, and that Stage 4 makes them actionable.
+
+**Tests added for the review:**
+- **JVM `DesigneePlanningTest` (+1):** the invalidation rule.
+- **JVM `DesigneeHandoffProcessorTest` (+2):** an invalidated in-flight delivery is never opened; the gate is held through the launch and the result.
+- **Instrumented `DesigneeInvalidationTest` (7):** see the scenarios above.
+- **Instrumented `DesigneeProducersTest` (+4):** the Medication insert-failure, recovery, race and account-switch tests.
+
+## Designee Delivery Stage 4: Alerts-screen composer handoffs (`feature/designee-delivery`, over `d404420`)
+
+The owner can now hand each pending designee delivery to the device's own Messages or e-mail app from the Alerts screen. **PHMS never sends anything.** A successful handoff means only that the composer opened with the recipient and the generic PHMS message filled in, recorded as `HANDED_OFF`. "Sent", "delivered" and "received" are never claimed and cannot be observed. Nothing launches automatically, from a notification or from WorkManager. Room v11 is unchanged, no dependency or permission was added, and there is no new queue.
+
+**Screen.** The Alerts screen has an "Emergency contact messages" section, from `DesigneeHandoffRepository` through a `SessionDisplay`:
+- **Rows:** one per designee delivery of this account, showing the channel and the contact's current name ("Text message to …", "Email to …"), the alert's generic title and time, and a truthful status.
+- **Action:** only a fresh PENDING row whose contact still exists offers a button ("Open messaging app" / "Open email app").
+- **Statuses:**
+  - "Not opened yet."
+  - "Opened your … app with the prepared message. PHMS cannot confirm it was sent."
+  - not offered because the consent or details changed, the contact was removed, there is no valid address, or the alert is more than 24 hours old;
+  - interrupted too many times.
+- **Dismissed alerts:** finished rows of a dismissed alert are hidden unless "Show dismissed" is selected. A row that can still be opened is always shown.
+- **The note:** PHMS never sends by itself, the user decides whether to send, and nothing can be confirmed.
+
+**Tap flow.**
+1. **Login check:** the current login is required. The repository refuses a stale login.
+2. **One at a time:** the button is disabled while a request runs, and the processor's claim makes any second request `IN_PROGRESS`.
+3. **Ownership:** `DesigneeHandoffProcessor` checks that the alert's persisted owner is the viewer, and refuses another account's delivery as `NOT_FOUND`.
+4. **Expiry:** a handoff 24 hours old or more is finalized as `SKIPPED / EXPIRED` and nothing opens.
+5. **Claim and gate:** the processor claims (60-second lease), then holds `DesigneeMutationGate`. It re-reads the contact (ownership, revocation, channel consent, destination) and the delivery, which may have been invalidated by a contact edit.
+6. **Login check at the last instant:** the launcher wrapper re-checks that this login is still current immediately before the launch. If not, the result is `NOT_STARTED`, the claim is released and no attempt is spent.
+7. **Launch:** `AndroidComposerLauncher` needs a resumed Activity and uses `ACTION_SENDTO` (`smsto:` / `mailto:`, one URI-encoded recipient, the generic text).
+8. **Results:**
+   - opened: `HANDED_OFF`;
+   - no app installed: released, retryable, with "No … app is installed";
+   - storage failure: nothing opened, "Could not open it right now".
+
+**Expiration (24 hours, documented and conservative).** `DesigneeHandoffExpiry` reuses `OwnerNotificationExpiry`'s window and rule: age is measured from detection, exactly 24 hours is expired, and a future detection time counts as age 0.
+- **Rule:** `DeliveryRules.expireHandoff` finalizes PENDING rows, and IN_FLIGHT rows only after their lease expires, as `SKIPPED / EXPIRED` without an attempt. The owner's notification keeps its own rule.
+- **When it runs:** expiry is applied on every tap and, owner-scoped, whenever the Alerts screen is shown (`expireStale`). The worker never touches designee rows.
+- **The alert itself** stays in the app.
+
+**Recovery.**
+- A claim interrupted before the launch is released, or bounded by the lease.
+- "Opened but not recorded" is reported as such and may be offered again (at-least-once).
+- Missing apps and storage failures spend nothing.
+- Contact edits, revocation and deletion skip outstanding rows (Stage 3).
+
+**Tests.**
+- **JVM:**
+  - `DesigneeHandoffPresentationTest` (3): which rows can be opened; every state's wording; that no message or status claims sent, delivered or received (whole-word check); that rows contain no destination.
+  - `DesigneeHandoffProcessorTest` (+1): the 24-hour boundary; expiry while claimed; that it stays expired.
+- **Instrumented `DesigneeHandoffScreenTest` (5, real Room, recording launcher):**
+  - listing and a tap opening the composer once with the right recipient and generic text, recorded `HANDED_OFF`, not offered again;
+  - a missing app (row PENDING, 0 attempts), an expired alert (finalized when the screen opens) and a revoked contact;
+  - dismissal hiding finished rows only, with the owner's notification untouched;
+  - logout hiding everything and refusing a stale login;
+  - five concurrent requests giving one launch; another account refused; a logout between claim and launch spending nothing; storage failure and recovery.
+- **Instrumented `DesigneeHandoffJourneyTest` (1, the full emulator journey with the REAL launcher):**
+  1. a new account adds an emergency contact on the screen (both consents);
+  2. records an out-of-limit heart rate in Vital Signs;
+  3. opens Alerts, which shows "Text message to …" and "Email to …";
+  4. taps "Open messaging app", and `dumpsys` shows `com.google.android.apps.messaging` on top;
+  5. taps "Open email app", and `com.google.android.gm` is on top.
+
+  Both rows end `COMPLETED / HANDED_OFF` with one attempt. Send is never pressed. See `docs/verification/designee-handoff/`.
+
+**Remaining SRA gaps (still unticked).**
+- **COMM-005:** "delivered to the designees" can't be observed, and PHMS does not send automatically. The SRA's emulator constraint ("opening the correct app with the information filled in") is what is demonstrated.
+- **MON-002 to MON-004:** the designee parts exist only through this user-initiated handoff.
+- **Open decisions:**
+  - MON-002 "or" versus "and";
+  - self-reported misses (off);
+  - the message wording and whether to include the user's name;
+  - automatic SMS (not planned);
+  - emergency contacts in Communication (COMM-003);
+  - contacts in the encrypted backup.
+
+### Stage 4 corrections after the Codex review
+
+**HIGH: interrupted handoffs are recoverable in the UI.**
+- **Two IN_FLIGHT states:** the screen now tells a live claim from an abandoned one.
+  - lease live: "Opening… Please wait.", with no button;
+  - lease expired, the alert inside 24 hours and the contact still present: "Opening was interrupted. Nothing is recorded as opened; you can try again.", with a button.
+- **Lease expiry is never shown as success.** The processor stays the authority: a tap reclaims the delivery as a new generation, under the existing rules.
+- **Refreshing:**
+  - on every resume (`LocalLifecycleOwner`, `ON_RESUME`): rows are re-evaluated and `expireStale` runs;
+  - while the screen stays visible: a ticker wakes at the next time-based change (`DesigneeHandoffPresentation.nextChangeAt`: a lease end or the 24-hour boundary), re-checking at most once a second, and only while some row can still change.
+
+**HIGH: a live handoff can no longer lose its generation.**
+- **The cause:** the claim used to be taken before `DesigneeMutationGate`. A request paused after its launch could outlive its lease, and a second request could then reclaim and open a second composer.
+- **The fix:**
+  - `DesigneeHandoffProcessor.handOff` now does read-only pre-checks, then acquires the gate, then (still holding it) re-reads, expires or claims, runs the final checks, launches and records the result.
+  - A second request waits at most `gateWaitMillis` (5 s, by polling `tryLock`, so no lock leaks on cancellation and no thread is blocked). If the first is still running, it reports `IN_PROGRESS` without claiming.
+  - `DesigneeHandoffRepository.expireStale` also holds the gate, so expiry never finalizes a row a live handoff is completing.
+  - Contact edits already held it.
+- **Bounds and authority:** the gate is held only for the claim, two reads, a synchronous launch and one write. Generation, lease and compare-and-set stay the durable authority across processes.
+- **Process death:** exactly-once launch of an external app **cannot** be guaranteed across it. If PHMS dies after Android accepted the launch but before `HANDED_OFF` was written, the lease later expires and the handoff is offered again ("Opening was interrupted"). That is at-least-once and truthful: nothing is ever recorded as opened that was not, and nothing as sent.
+
+**MEDIUM: the session authorization point is the launch itself.**
+- **Main-thread section:** the final checks and the launch run as one synchronous block on the main thread (`launchContext`, `Dispatchers.Main.immediate`). This also fixes a latent off-main launch when a coroutine resumed on Room's thread.
+- **`AndroidComposerLauncher.launchAuthorized`:**
+  1. refuses off the main thread, and when the Activity is finishing or not RESUMED (paused or stopped);
+  2. then calls `startActivity` inside `SessionBinding.runIfCurrent`.
+- **The session lock:** `runIfCurrent` is a new additive method on `SessionManager` and `LoginViewModel`. It holds the session manager's lock while checking the stamp (account plus login generation) and the idle deadline, and while `startActivity` runs. So a logout, account switch or idle expiry either takes effect first (`NOT_STARTED`, claim released unspent) or waits until the launch has returned.
+- **No extension:** nothing in the handoff calls `recordInteraction`, so a handoff never extends the session. The app's existing touch handling still counts a tap as activity, as for every screen.
+- **Remaining boundary:** this covers PHMS's own session. What the other app does after `startActivity` is outside it.
+
+**MEDIUM: evidence.**
+- **Automated, for SMS:** the journey reads the real Google Messages composer through `UiAutomation`'s accessibility tree (not OCR). It shows the recipient and has exactly the generic SMS text in its field; the test then clears the field, so no draft is retained.
+- **Email:** Gmail on this emulator has no account and closes its composer, so the email prefill is proven at the intent level (`DesigneeHandoffRoomTest`), plus Gmail having been started. A manual procedure with a test-only account is documented. `docs/verification/designee-handoff/README.md` separates what is automated from what is manual.
+
+**Tests added for the review.**
+- **JVM:**
+  - `DesigneeHandoffPresentationTest` (+1): live versus expired lease, the 24-hour boundary, `nextChangeAt`.
+  - `DesigneeHandoffProcessorTest` (+1, 1 rewritten): authorization refused at the launch; a second request during a live handoff past its lease gets `IN_PROGRESS` and never steals it; abandoned-claim recovery.
+- **`DesigneeHandoffConcurrencyTest` (3, real Room, latches):**
+  - A holds after Android accepted its launch; the clock passes its lease; B gets `IN_PROGRESS` and the row stays generation 1; A completes `HANDED_OFF`; one launch in total;
+  - an expiry sweep waits for a live completion and does not overwrite it;
+  - an abandoned claim is recovered after its lease, and its stale result is rejected.
+- **`DesigneeHandoffLifecycleTest` (7, real `ComponentActivity`):**
+  - an interrupted handoff waits for its lease, then becomes retryable on screen, and a double tap opens one composer (generation 2);
+  - reopening Alerts after the lease offers the retry;
+  - resuming after 24 hours finalizes durably;
+  - logout, account switch and idle expiry at the last moment refused at the launch, and off-main refused;
+  - a paused Activity never even asks for authorization;
+  - a logout from another thread waits for the authorized section;
+  - a valid launch, and an idle expiry while a request is pending, opening nothing and spending nothing.
+- **Rewritten (the old scenario is now impossible by design):**
+  - `DesigneeInvalidationTest`: an edit during a live claim waits, and an abandoned claim is invalidated;
+  - `DesigneeHandoffScreenTest`: the logout-while-pending case.
+- **`DesigneeHandoffJourneyTest`:** now verifies the Messages prefill.

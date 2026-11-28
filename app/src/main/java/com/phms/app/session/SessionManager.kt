@@ -71,6 +71,19 @@ internal class SessionManager(private val elapsedMillis: () -> Long = { System.n
             generation == stamp.generation &&
             (deadline.value ?: 0L) > elapsedMillis()
 
+    /**
+     * Runs [block] only if [stamp] is the current, unexpired session, while holding this manager's
+     * lock, so no logout, login, account switch or idle expiry can take effect until [block]
+     * returns. For short, non-blocking critical sections only (Designee Stage 4: the composer
+     * launch). Does not extend the session. Returns whether [block] ran.
+     */
+    @Synchronized
+    fun runIfCurrent(stamp: SessionStamp?, block: () -> Unit): Boolean {
+        if (!isCurrent(stamp)) return false
+        block()
+        return true
+    }
+
     private companion object {
         const val IDLE_TIMEOUT_MILLIS = 10 * 60 * 1000L
     }

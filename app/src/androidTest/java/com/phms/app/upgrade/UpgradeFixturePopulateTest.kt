@@ -109,19 +109,26 @@ class UpgradeFixturePopulateTest {
     }
 }
 
-/** Shared by the populate (v8) and verify (v9) fixture steps. */
+/**
+ * Shared by the fixture steps: v8 populate / verify (fd51957 -> current) and v9 populate / v10
+ * verify (5a81580 -> proposed v10). Must compile against both baselines and this branch.
+ */
 internal object UpgradeFixture {
     const val ALICE_PASSWORD = "Health1!"
     const val ALICE_ANSWER = "Cedar Falls"
     val V8_TABLES = listOf(
         "users", "login_logs", "doctors", "medicine_types", "food", "daily_plan", "weight", "notes", "note_details"
     )
+    /** Every table of Room v9 (5a81580): the v8 tables plus Vital Signs. */
+    val V9_TABLES = V8_TABLES + listOf("vital_signs", "vital_limits")
+    /** Every table of Room v10 (f0a23e4 / 165c14e): v9 plus Monitoring. */
+    val V10_TABLES = V9_TABLES + listOf("alerts", "alert_deliveries")
 
     fun mode(): String? = InstrumentationRegistry.getArguments().getString("phmsUpgradeFixture")
 
     fun context(): Context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    fun snapshotFile(context: Context) = File(context.filesDir, "upgrade-fixture/v8-snapshot.json")
+    fun snapshotFile(context: Context, label: String = "v8") = File(context.filesDir, "upgrade-fixture/$label-snapshot.json")
 
     /** Non-sensitive summary kept as verification evidence (no credential bytes). */
     fun evidenceFile(context: Context, label: String) = File(context.filesDir, "upgrade-fixture/evidence-$label.json")
@@ -130,13 +137,18 @@ internal object UpgradeFixture {
         java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    fun evidence(snapshot: JSONObject): JSONObject {
+    /** [baseSchema] selects the definitions whose hash is recorded (by default the v8 ones). */
+    fun evidence(
+        snapshot: JSONObject,
+        tables: List<String> = V8_TABLES,
+        baseSchema: (String) -> Boolean = { !it.contains("vital") && !it.contains("alert") }
+    ): JSONObject {
         val rows = snapshot.getJSONObject("rows")
         val counts = JSONObject()
-        for (table in V8_TABLES) counts.put(table, rows.getJSONArray(table).length())
+        for (table in tables) counts.put(table, rows.getJSONArray(table).length())
         val v8Schema = JSONObject()
         val schema = snapshot.getJSONObject("schema")
-        for (name in schema.keys()) if (name != "room_master_table" && !name.contains("vital")) v8Schema.put(name, schema.getString(name))
+        for (name in schema.keys()) if (name != "room_master_table" && baseSchema(name)) v8Schema.put(name, schema.getString(name))
         val users = JSONArray()
         val userRows = rows.getJSONArray("users")
         for (i in 0 until userRows.length()) {
@@ -152,14 +164,14 @@ internal object UpgradeFixture {
             .put("identityHash", snapshot.optString("identityHash"))
             .put("rowCounts", counts)
             .put("rowsSha256", sha256(rows.toString()))
-            .put("v8SchemaSha256", sha256(v8Schema.toString()))
+            .put(if (tables == V8_TABLES) "v8SchemaSha256" else "baseSchemaSha256", sha256(v8Schema.toString()))
             .put("users", users)
     }
 
-    /** Schema version, Room identity hash, table SQL and every row of every v8 table (BLOBs as hex). */
-    fun snapshot(db: SQLiteDatabase): JSONObject {
+    /** Schema version, Room identity hash, table SQL and every row of every table in [tables] (BLOBs as hex). */
+    fun snapshot(db: SQLiteDatabase, tables: List<String> = V8_TABLES): JSONObject {
         val rows = JSONObject()
-        for (table in V8_TABLES) rows.put(table, rows(db.rawQuery("SELECT * FROM `$table` ORDER BY rowid", null)))
+        for (table in tables) rows.put(table, rows(db.rawQuery("SELECT * FROM `$table` ORDER BY rowid", null)))
         val schema = JSONObject()
         db.rawQuery("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name", null).use {
             while (it.moveToNext()) schema.put(it.getString(0), it.getString(1))

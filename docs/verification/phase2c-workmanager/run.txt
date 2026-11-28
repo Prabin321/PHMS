@@ -1,0 +1,80 @@
+$ adb install <app-debug.apk>; adb install <app-debug-androidTest.apk>
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+$ adb shell pm revoke com.phms.app android.permission.POST_NOTIFICATIONS   (start without permission)
+
+## 1. populate: reading saved without any wake-up, attempt 1 claimed by a 'worker' whose process then ends (2 s lease), periodic work registered
+$ adb shell am instrument -w -e phmsWorkLifecycle populate -e class com.phms.app.manual.WorkLifecycleFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.WorkLifecycleFixture:
+com.phms.app.manual.WorkLifecycleFixture:.
+
+Time: 1.612
+
+OK (3 tests)
+
+## 2. the user opens PHMS while notifications are denied: the real worker runs (wake-up), finds them blocked, spends nothing
+$ adb shell am start -W -n com.phms.app/.MainActivity; adb shell input keyevent KEYCODE_HOME
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.phms.app/.MainActivity
+TotalTime: 4054
+WaitTime: 4120
+Complete
+MonitoringDeliveryWorker runs executed by JobScheduler in this run so far: 2
+$ adb shell am instrument -w -e phmsWorkLifecycle check -e label 2-blocked -e class com.phms.app.manual.WorkLifecycleFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.WorkLifecycleFixture:
+com.phms.app.manual.WorkLifecycleFixture:.
+
+Time: 0.132
+
+OK (3 tests)
+
+## 3. app reopened (still denied), then the user grants notifications in Android settings and returns: onResume recovery, no cold start
+$ adb shell am start -W -n com.phms.app/.MainActivity; adb shell input keyevent KEYCODE_HOME; adb shell pm grant com.phms.app android.permission.POST_NOTIFICATIONS; adb shell am start -W -n com.phms.app/.MainActivity
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.phms.app/.MainActivity
+TotalTime: 3769
+WaitTime: 3783
+Complete
+Starting: Intent { cmp=com.phms.app/.MainActivity }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: UNKNOWN (0)
+Activity: com.phms.app/.MainActivity
+WaitTime: 318
+Complete
+MonitoringDeliveryWorker runs executed by JobScheduler in this run so far: 4
+$ adb shell dumpsys notification --noredact | grep tag=phms-monitoring   (count only)
+PHMS notifications shown: 1
+$ adb shell input keyevent KEYCODE_HOME
+$ adb shell am instrument -w -e phmsWorkLifecycle check -e label 4-recovered -e class com.phms.app.manual.WorkLifecycleFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.WorkLifecycleFixture:
+com.phms.app.manual.WorkLifecycleFixture:.
+
+Time: 0.141
+
+OK (3 tests)
+
+## 5. verify (generation 2, posted once, generic text), then delete the account: its notification is cancelled
+$ adb shell am instrument -w -e phmsWorkLifecycle verify -e class com.phms.app.manual.WorkLifecycleFixture com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.manual.WorkLifecycleFixture:.
+
+Time: 0.848
+
+OK (3 tests)
+
+PHMS notifications shown after deletion: 0
+
+## cleanup
+$ adb uninstall com.phms.app.test; adb uninstall com.phms.app
+Success
+Success

@@ -61,6 +61,10 @@ internal fun AuthenticatedScreen(
     onLogout: () -> Unit,
     onInteraction: () -> Unit,
     onVitalSigns: () -> Unit,
+    onMedication: () -> Unit = {},
+    onCommunication: () -> Unit = {},
+    onEmergencyContacts: () -> Unit = {},
+    onAlerts: () -> Unit,
     onDoctors: () -> Unit,
     onDiet: () -> Unit,
     onNotes: () -> Unit,
@@ -156,7 +160,7 @@ internal fun AuthenticatedScreen(
                         label = { Text("Vital Signs") }, selected = false,
                         onClick = { go(onVitalSigns) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
-                    PendingItem("Medication")
+                    NavigationDrawerItem(label = { Text("Medication") }, selected = false, onClick = { go(onMedication) }, modifier = Modifier.padding(horizontal = 12.dp))
                     NavigationDrawerItem(
                         label = { Text("Diet") }, selected = false,
                         onClick = { go(onDiet) }, modifier = Modifier.padding(horizontal = 12.dp)
@@ -176,9 +180,12 @@ internal fun AuthenticatedScreen(
                         onClick = { go(onDoctors) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     DrawerSection("Care and alerts")
-                    PendingItem("Monitoring")
-                    PendingItem("Communication")
-                    PendingItem("Emergency Contacts")
+                    NavigationDrawerItem(
+                        label = { Text("Alerts") }, selected = false,
+                        onClick = { go(onAlerts) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    NavigationDrawerItem(label = { Text("Communication") }, selected = false, onClick = { go(onCommunication) }, modifier = Modifier.padding(horizontal = 12.dp))
+                    NavigationDrawerItem(label = { Text("Emergency Contacts") }, selected = false, onClick = { go(onEmergencyContacts) }, modifier = Modifier.padding(horizontal = 12.dp))
                     DrawerSection("Data Maintenance")
                     NavigationDrawerItem(
                         label = { Text("Add Medicine Type") }, selected = false,
@@ -283,7 +290,10 @@ internal fun AuthenticatedScreen(
                             title = "Vital Signs", detail = "Readings and limits", symbol = "♥",
                             modifier = Modifier.weight(1f), onClick = { onInteraction(); onVitalSigns() }
                         )
-                        Spacer(Modifier.weight(1f))
+                        DashboardActionCard(
+                            title = "Alerts", detail = "Vital and medication alerts", symbol = "!",
+                            modifier = Modifier.weight(1f), onClick = { onInteraction(); onAlerts() }
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DashboardActionCard(

@@ -1,0 +1,12 @@
+$ adb install -r <v11 app-debug.apk> && adb install -r <v11 app-debug-androidTest.apk>   (no uninstall)
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+$ adb shell am instrument -w -e phmsUpgradeFixture verify-v11 -e class com.phms.app.upgrade.UpgradeV11VerifyTest com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.upgrade.UpgradeV11VerifyTest:.
+
+Time: 0.358
+
+OK (1 test)

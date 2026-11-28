@@ -45,22 +45,32 @@ class PhmsDatabaseMigrationTest {
         for (name in TEST_FILES) context.deleteDatabase(name)
     }
 
-    /** 8.json (exported during integration) is the schema Prabin's v8 code defines; v9 only adds tables. */
+    /**
+     * 8.json (exported during integration) is the schema Prabin's v8 code defines; v9 only adds the
+     * vital tables; the proposed v10 only adds the Monitoring tables.
+     */
     @Test
-    fun exportedSchemasAreConsistentAndVersion9OnlyAddsVitalTables() {
+    fun exportedSchemasAreConsistentAndEachVersionOnlyAddsTables() {
         val v7 = ExportedSchema.entities(7)
         val v8 = ExportedSchema.entities(8)
         val v9 = ExportedSchema.entities(9)
+        val v10 = ExportedSchema.entities(10)
         assertEquals(V8_TABLES.toSet(), v8.keys)
         assertTrue(v8.keys.containsAll(v7.keys))
         for (table in v7.keys) assertEquals(table, v7[table], v8[table])
-        assertEquals(v8.keys + setOf("vital_signs", "vital_limits"), v9.keys)
+        assertEquals(v8.keys + VITAL_TABLES, v9.keys)
         for (table in v8.keys) assertEquals(table, v8[table], v9[table])
+        assertEquals(v9.keys + MONITORING_TABLES, v10.keys)
+        for (table in v9.keys) assertEquals(table, v9[table], v10[table])
+        // Proposed v11 (Medication and Communication) only adds care_records; every v10 table is unchanged.
+        val v11 = ExportedSchema.entities(11)
+        assertEquals(v10.keys + CARE_TABLES, v11.keys)
+        for (table in v10.keys) assertEquals(table, v10[table], v11[table])
     }
 
-    /** Prabin's 7->8 SQL followed by 8->9 passes Room's validation; every v7 row is unchanged. */
+    /** Prabin's 7->8 SQL followed by 8->9 and the proposed 9->10 passes Room's validation; every v7 row is unchanged. */
     @Test
-    fun version7UpgradesToVersion9AndPassesRoomValidation() = runBlocking<Unit> {
+    fun version7UpgradesToCurrentVersionAndPassesRoomValidation() = runBlocking<Unit> {
         val before = ExportedSchema.create(context, V7_FILE, 7).use { db ->
             insertUser(db, id = 1, loginId = "MigUser7", withVersion2Columns = true)
             db.execSQL("INSERT INTO login_logs (id, userId, loggedInAt) VALUES (1, 1, 1700000000000)")
@@ -71,16 +81,16 @@ class PhmsDatabaseMigrationTest {
         }
         open(V7_FILE).useRoom { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(9, db.version)
+            assertEquals(CURRENT, db.version)
             assertEquals(before, snapshot(db, V7_TABLES))
-            for (table in V8_TABLES - V7_TABLES + VITAL_TABLES) assertEquals(table, 0, count(db, table))
+            for (table in V8_TABLES - V7_TABLES + VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) assertEquals(table, 0, count(db, table))
             assertTrue(rows(db.query("PRAGMA foreign_key_check")).isEmpty())
         }
     }
 
-    /** v8 -> v9 is additive: every row of every v8 table is byte-for-byte unchanged, and login works. */
+    /** v8 -> current (9, then proposed 10) is additive: every row of every v8 table is byte-for-byte unchanged, and login works. */
     @Test
-    fun version8To9PreservesEveryExistingRecordAndLogin() = runBlocking<Unit> {
+    fun version8ToCurrentPreservesEveryExistingRecordAndLogin() = runBlocking<Unit> {
         val password = "Health1!"
         val credential = PasswordHasher.hash(password)
         val before = ExportedSchema.create(context, V8_FILE, 8).use { db ->
@@ -107,9 +117,9 @@ class PhmsDatabaseMigrationTest {
 
         open(V8_FILE).useRoom { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(9, db.version)
+            assertEquals(CURRENT, db.version)
             assertEquals(before, snapshot(db, V8_TABLES))
-            for (table in VITAL_TABLES) assertEquals(table, 0, count(db, table))
+            for (table in VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) assertEquals(table, 0, count(db, table))
             assertTrue(rows(db.query("PRAGMA foreign_key_check")).isEmpty())
 
             val session = SessionManager { 0L } // Test-only instance; production has one in LoginViewModel.
@@ -125,15 +135,15 @@ class PhmsDatabaseMigrationTest {
         }
     }
 
-    /** Oldest supported install (v1) upgrades through every migration to v9 and passes validation. */
+    /** Oldest supported install (v1) upgrades through every migration to the current version and passes validation. */
     @Test
-    fun version1UpgradesThroughEveryMigrationToVersion9() = runBlocking<Unit> {
+    fun version1UpgradesThroughEveryMigrationToCurrentVersion() = runBlocking<Unit> {
         ExportedSchema.create(context, V1_FILE, 1).use { db ->
             insertUser(db, id = 3, loginId = "OldUser01", withVersion2Columns = false)
         }
         open(V1_FILE).useRoom { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(9, db.version)
+            assertEquals(CURRENT, db.version)
             assertEquals(
                 listOf(listOf("3", "OldUser01", "oldUser01@example.test", "0", "0", "0", null)),
                 rows(db.query("SELECT id, loginId, email, failedLoginCount, failedResetCount, resetLockedUntil, phoneExtension FROM users"))
@@ -141,7 +151,7 @@ class PhmsDatabaseMigrationTest {
             assertEquals("x'" + hex(DEFAULT_HASH) + "'", rows(db.query("SELECT passwordHash FROM users")).single().single())
             // MIGRATION_6_7 seeded the shared catalog; reopening does not seed again.
             assertEquals(STARTER_TYPES.size, count(db, "medicine_types"))
-            for (table in V8_TABLES - listOf("users", "medicine_types") + VITAL_TABLES) {
+            for (table in V8_TABLES - listOf("users", "medicine_types") + VITAL_TABLES + MONITORING_TABLES + CARE_TABLES) {
                 assertEquals(table, 0, count(db, table))
             }
         }
@@ -161,7 +171,7 @@ class PhmsDatabaseMigrationTest {
             }
         }
         val room = Room.databaseBuilder(context, PhmsDatabase::class.java, BROKEN_FILE)
-            .addMigrations(incomplete).build()
+            .addMigrations(incomplete, PhmsDatabase.MIGRATION_9_10, PhmsDatabase.MIGRATION_10_11).build() // Real later steps; only 8->9 is broken.
         try {
             val error = assertThrows(IllegalStateException::class.java) { room.openHelper.writableDatabase }
             assertTrue(error.message.orEmpty(), error.message.orEmpty().contains("vital_signs"))
@@ -170,12 +180,12 @@ class PhmsDatabaseMigrationTest {
         }
     }
 
-    /** A new install creates version 9 directly, seeds the starter catalog once, and enforces vitals FKs. */
+    /** A new install creates the current version directly, seeds the starter catalog once, and enforces vitals FKs. */
     @Test
-    fun freshInstallCreatesVersion9WithSeedAndVitalsForeignKeys() = runBlocking<Unit> {
+    fun freshInstallCreatesCurrentVersionWithSeedAndVitalsForeignKeys() = runBlocking<Unit> {
         open(FRESH_FILE).useRoom { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(9, db.version)
+            assertEquals(CURRENT, db.version)
             assertEquals(STARTER_TYPES.size, count(db, "medicine_types"))
             for (table in VITAL_TABLES) {
                 assertEquals(
@@ -277,6 +287,10 @@ class PhmsDatabaseMigrationTest {
         val V7_TABLES = listOf("users", "login_logs", "doctors", "medicine_types")
         val V8_TABLES = V7_TABLES + listOf("food", "daily_plan", "weight", "notes", "note_details")
         val VITAL_TABLES = listOf("vital_signs", "vital_limits")
+        val MONITORING_TABLES = listOf("alerts", "alert_deliveries")
+        val CARE_TABLES = listOf("care_records")
+        /** Current (proposed) schema version. */
+        const val CURRENT = 11
         val STARTER_TYPES = listOf(
             "Aspirin", "Clarithromycin", "Ibuprofen", "Lisinopril",
             "Nitroglycerin", "Sildenafil", "Simvastatin", "Warfarin"

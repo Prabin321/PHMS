@@ -1,0 +1,12 @@
+$ adb install -r <v10 app-debug.apk> && adb install -r <v10 app-debug-androidTest.apk>   (no uninstall)
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+$ adb shell am instrument -w -e phmsUpgradeFixture verify-v10 -e class com.phms.app.upgrade.UpgradeV10VerifyTest com.phms.app.test/androidx.test.runner.AndroidJUnitRunner
+
+com.phms.app.upgrade.UpgradeV10VerifyTest:.
+
+Time: 2.016
+
+OK (1 test)

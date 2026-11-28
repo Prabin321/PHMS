@@ -40,9 +40,19 @@ import com.phms.app.features.DietScreen
 import com.phms.app.features.NotesScreen
 import com.phms.app.features.SearchScreen
 import com.phms.app.features.SearchService
+import com.phms.app.features.VitalSignsSearchSource
+import com.phms.app.data.CommunicationRepository
+import com.phms.app.data.DesigneeHandoffRepository
+import com.phms.app.data.DesigneeRepository
+import com.phms.app.data.MedicationRepository
+import com.phms.app.data.MonitoringRepository
 import com.phms.app.data.VitalSignsRepository
+import com.phms.app.monitoring.AlertsScreen
 import com.phms.app.session.SessionBinding
-import com.phms.app.vitals.VitalAlertHandoff
+import com.phms.app.monitoring.MonitoringWork
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.phms.app.vitals.VitalSignsScreen
 import com.phms.app.vitals.VitalSignsService
 import com.phms.app.ui.theme.PHMSTheme
@@ -51,7 +61,7 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
 
 private enum class AuthPage { Welcome, Login, Registration, Recovery }
-private enum class DashboardPage { Overview, VitalSigns, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
+private enum class DashboardPage { Medication, Communication, EmergencyContacts, Overview, VitalSigns, Alerts, Doctors, Diet, Notes, Search, AddMedicineType, EditRecords, DeleteAccount, ExportData, Settings, CloudBackup }
 
 class MainActivity : ComponentActivity() {
     private val registration by viewModels<RegistrationViewModel>()
@@ -64,6 +74,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         login.checkExpiry()
         foreground = true
+        // Notification recovery: e.g. back from Android settings with notifications now allowed.
+        lifecycleScope.launch(Dispatchers.IO) { MonitoringWork.resumeIfAllowed(applicationContext) }
     }
 
     override fun onPause() {
@@ -87,9 +99,19 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
+    /**
+     * Monitoring Phase 2C: periodic delivery work, the PHMS alerts channel and one wake-up, each
+     * independent (see [MonitoringWork.start]). Best effort: never blocks the app.
+     */
+    private fun startMonitoringDelivery() {
+        MonitoringWork.start(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) { MedicationReminders.reconcileQuietly(applicationContext) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        startMonitoringDelivery()
         setContent {
             var page by rememberSaveable { mutableStateOf(AuthPage.Welcome) }
             var loginIdentifier by rememberSaveable { mutableStateOf("") }
@@ -100,6 +122,13 @@ class MainActivity : ComponentActivity() {
             val showRegistrationSuccess = registrationJustSaved || registrationSucceeded
             val displayedPage = if (registrationJustSaved) AuthPage.Login else page
             val activeUserId by login.currentUserId.collectAsState()
+            // After an account deletion, a worker run cancels that account's leftover alert notifications.
+            LaunchedEffect(login.deleteAccountResult) {
+                if (login.deleteAccountResult == DeleteAccountResult.Deleted) {
+                    MonitoringWork.wakeQuietly(applicationContext)
+                    MedicationReminders.reconcileQuietly(applicationContext) // Its reminder notifications.
+                }
+            }
 
             var dashboardPage by remember(activeUserId) { mutableStateOf(DashboardPage.Overview) }
             val deadline by login.expiresAt.collectAsState()
@@ -223,18 +252,69 @@ class MainActivity : ComponentActivity() {
                                         notesAuthor = account?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty()
                                     }
                                     when (dashboardPage) {
+                                        DashboardPage.Medication -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val medication = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { MedicationRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (medication != null) {
+                                                MedicationScreen(
+                                                    medication,
+                                                    onExit = { dashboardPage = DashboardPage.Overview },
+                                                    reminders = { ReminderControls.android(applicationContext) }
+                                                )
+                                            }
+                                        }
+                                        DashboardPage.Communication -> {
+                                            val communication = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { CommunicationRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (communication != null) {
+                                                CommunicationScreen(communication, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
+                                        DashboardPage.EmergencyContacts -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val contacts = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { DesigneeRepository(PhmsDatabase.get(applicationContext), it) }
+                                            }
+                                            if (contacts != null) {
+                                                EmergencyContactsScreen(contacts, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
                                         DashboardPage.VitalSigns -> {
                                             // Bound to this login only; a new login (even to the same account) recreates it.
                                             val vitals = remember(userId) {
                                                 SessionBinding.of(login, userId)?.let { binding ->
                                                     VitalSignsService(
                                                         VitalSignsRepository(PhmsDatabase.get(applicationContext), binding),
-                                                        VitalAlertHandoff.NotIntegrated
+                                                        MonitoringWork.wakeUpHandoff(applicationContext) // Called after commit only.
                                                     )
                                                 }
                                             }
                                             if (vitals != null) {
                                                 VitalSignsScreen(vitals, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
+                                        }
+                                        DashboardPage.Alerts -> {
+                                            // Bound to this login only; a new login (even to the same account) recreates it.
+                                            val alerts = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { binding ->
+                                                    MonitoringRepository(PhmsDatabase.get(applicationContext), binding)
+                                                }
+                                            }
+                                            val handoffs = remember(userId) {
+                                                SessionBinding.of(login, userId)?.let { binding ->
+                                                    DesigneeHandoffRepository(PhmsDatabase.get(applicationContext), binding)
+                                                }
+                                            }
+                                            if (alerts != null) {
+                                                AlertsScreen(
+                                                    alerts,
+                                                    onExit = { dashboardPage = DashboardPage.Overview },
+                                                    onReadStateCommitted = { MonitoringWork.wakeQuietly(applicationContext) },
+                                                    handoffs = handoffs
+                                                )
                                             }
                                         }
                                         DashboardPage.Diet -> {
@@ -244,8 +324,23 @@ class MainActivity : ComponentActivity() {
                                             NotesScreen(healthStore, userId.toString(), notesAuthor, onExit = { dashboardPage = DashboardPage.Overview })
                                         }
                                         DashboardPage.Search -> {
-                                            val service = remember(userId) { SearchService(healthStore, null) }
-                                            SearchScreen(service, userId.toString(), onExit = { dashboardPage = DashboardPage.Overview })
+                                            val binding = remember(sessionStamp) { SessionBinding.of(login, userId) }
+                                            if (binding != null) {
+                                                val service = remember(binding, healthStore) {
+                                                    val database = PhmsDatabase.get(applicationContext)
+                                                    SearchService(
+                                                        healthStore, null,
+                                                        medicationHistory = { owner ->
+                                                            if (owner != userId.toString() || !currentSession()) emptyList() else
+                                                                database.careDao().taken(userId).map { record ->
+                                                                    com.phms.app.features.TakenDose(record.title, java.time.Instant.ofEpochMilli(record.status.substringAfterLast(" @ ").toLongOrNull() ?: record.created).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+                                                                }
+                                                        },
+                                                        vitalSigns = VitalSignsSearchSource(VitalSignsRepository(database, binding))::results
+                                                    )
+                                                }
+                                                SearchScreen(service, binding, onExit = { dashboardPage = DashboardPage.Overview })
+                                            }
                                         }
                                         DashboardPage.Doctors -> {
                                             val doctors = remember(userId) {
@@ -303,6 +398,10 @@ class MainActivity : ComponentActivity() {
                                             onLogout = logout,
                                             onInteraction = login::recordActivity,
                                             onVitalSigns = { dashboardPage = DashboardPage.VitalSigns },
+                                            onMedication = { dashboardPage = DashboardPage.Medication },
+                                            onCommunication = { dashboardPage = DashboardPage.Communication },
+                                            onEmergencyContacts = { dashboardPage = DashboardPage.EmergencyContacts },
+                                            onAlerts = { dashboardPage = DashboardPage.Alerts },
                                             onDoctors = { dashboardPage = DashboardPage.Doctors },
                                             onDiet = { dashboardPage = DashboardPage.Diet },
                                             onNotes = { dashboardPage = DashboardPage.Notes },

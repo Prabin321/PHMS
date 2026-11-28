@@ -122,9 +122,10 @@ internal interface LoginLogDao {
         UserEntity::class, LoginLogEntity::class, DoctorEntity::class, MedicineTypeEntity::class,
         FoodEntity::class, DailyPlanEntity::class, WeightEntity::class,
         NoteEntity::class, NoteDetailsEntity::class,
-        VitalSignEntity::class, VitalLimitEntity::class
+        VitalSignEntity::class, VitalLimitEntity::class,
+        AlertEntity::class, AlertDeliveryEntity::class, CareRecord::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = true
 )
 internal abstract class PhmsDatabase : RoomDatabase() {
@@ -135,6 +136,8 @@ internal abstract class PhmsDatabase : RoomDatabase() {
     abstract fun healthRecordsDao(): HealthRecordsDao
     abstract fun vitalSignDao(): VitalSignDao
     abstract fun vitalLimitDao(): VitalLimitDao
+    abstract fun monitoringDao(): MonitoringDao
+    abstract fun careDao(): CareDao
 
     companion object {
         const val NAME = "phms.db"
@@ -289,10 +292,61 @@ internal abstract class PhmsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * PROPOSED version 10 (number provisional until coordinated with Prabin and Mark): Monitoring
+         * `alerts` and `alert_deliveries` for MON-004. Strictly additive: two new owner-scoped tables
+         * and their indexes; no existing table or row changes. SQL matches the exported 10.json.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `alerts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`userId` INTEGER NOT NULL, `type` TEXT NOT NULL, `eventKey` TEXT NOT NULL, `sourceId` INTEGER NOT NULL, " +
+                        "`sourceRevision` INTEGER NOT NULL, `sourceCode` TEXT NOT NULL, `occurredAt` INTEGER NOT NULL, " +
+                        "`detectedAt` INTEGER NOT NULL, `urgency` TEXT NOT NULL, `seenAt` INTEGER DEFAULT NULL, " +
+                        "`dismissedAt` INTEGER DEFAULT NULL, FOREIGN KEY(`userId`) REFERENCES `users`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_alerts_userId_eventKey` ON `alerts` (`userId`, `eventKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_alerts_userId_detectedAt` ON `alerts` (`userId`, `detectedAt`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `alert_deliveries` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`alertId` INTEGER NOT NULL, `channel` TEXT NOT NULL, " +
+                        "`recipientKey` TEXT NOT NULL, `state` TEXT NOT NULL, `attempts` INTEGER NOT NULL, " +
+                        "`nextAttemptAt` INTEGER NOT NULL, `claimedAt` INTEGER, `leaseUntil` INTEGER, " +
+                        "`lastFailureCode` TEXT, `resultCode` TEXT, `finishedAt` INTEGER, `rowVersion` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`alertId`) REFERENCES `alerts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_alert_deliveries_alertId_channel_recipientKey` " +
+                        "ON `alert_deliveries` (`alertId`, `channel`, `recipientKey`)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_alert_deliveries_state_nextAttemptAt` ON `alert_deliveries` (`state`, `nextAttemptAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_alert_deliveries_state_leaseUntil` ON `alert_deliveries` (`state`, `leaseUntil`)")
+            }
+        }
+
+        /**
+         * PROPOSED version 11 (Mark's Medication and Communication, numbering provisional until
+         * confirmed by Prabin): adds `care_records` only; every v10 table is unchanged. SQL matches
+         * the exported 11.json.
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `care_records` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`userId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `details` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL, `created` INTEGER NOT NULL, FOREIGN KEY(`userId`) REFERENCES `users`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_care_records_userId` ON `care_records` (`userId`)")
+            }
+        }
+
         /** Every supported upgrade step, in order. Production and migration tests use this list. */
         val MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-            MIGRATION_7_8, MIGRATION_8_9
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
         )
 
         val MEDICINE_TYPE_SEED = object : RoomDatabase.Callback() {

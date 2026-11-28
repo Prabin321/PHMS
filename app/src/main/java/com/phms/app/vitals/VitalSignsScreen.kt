@@ -502,6 +502,10 @@ private fun ReadingForm(
             VitalType.entries.forEach { option ->
                 FilterChip(
                     selected = option == type,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     enabled = !busy,
                     onClick = {
                         update {
@@ -537,6 +541,10 @@ private fun ReadingForm(
         options.forEach { option ->
             FilterChip(
                 selected = option == draft.unit,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                 enabled = !busy,
                 onClick = { update { copy(unit = option) }; errors = errors.copy(unit = null) },
                 label = { Text(option) },
@@ -578,6 +586,10 @@ private fun ReadingForm(
                 val choice = LocalOccurrence(draft.date.trim(), draft.time.trim(), zone.id, offset.totalSeconds)
                 FilterChip(
                     selected = draft.occurrence == choice,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     enabled = !busy,
                     onClick = { update { copy(occurrence = choice) } },
                     label = { Text("${if (index == 0) "First" else "Second"} (UTC${offset.id.replace("Z", "+00:00")})") }

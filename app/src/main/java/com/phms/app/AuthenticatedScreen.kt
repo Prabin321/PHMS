@@ -240,7 +240,7 @@ internal fun AuthenticatedScreen(
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                Text("Dashboard", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                PhmsPageHeading("Dashboard")
             }
             AnimatedVisibility(
                 visible = showContent,

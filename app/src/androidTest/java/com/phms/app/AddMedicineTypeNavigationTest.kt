@@ -4,6 +4,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -57,15 +58,19 @@ class AddMedicineTypeNavigationTest {
                 compose.onNode(hasSetTextAction())
                     .performTextInput(text)
             }
-            for (action in listOf("Cancel", "Exit screen")) {
+            fun openMedicineType() {
+                compose.onNodeWithContentDescription("Open navigation menu").performClick()
                 click("Add Medicine Type")
+            }
+            for (action in listOf("Cancel", "Exit screen")) {
+                openMedicineType()
                 enterMedicineName("Draft $action")
                 click(action)
                 waitFor("Dashboard")
                 assertEquals(before, medicineNames())
             }
 
-            click("Add Medicine Type")
+            openMedicineType()
             click("Submit")
             compose.onNodeWithText("Enter a medicine name").assertExists()
             assertEquals(before, medicineNames())

@@ -22,7 +22,6 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,7 +64,7 @@ class VitalSignsSearchTest {
             assertEquals("Fictional Oats", service.find(owner, "oats", SearchCategory.DIET)?.single()?.title)
             assertEquals("Fictional Note", service.find(owner, "park", SearchCategory.NOTES)?.single()?.title)
             assertEquals("Fictional Dose", service.find(owner, "dose", SearchCategory.MEDICINES)?.single()?.title)
-            assertNull(service.find(owner, "", SearchCategory.APPOINTMENTS))
+            assertEquals(emptyList<Any>(), service.find(owner, "", SearchCategory.APPOINTMENTS))
         } finally {
             db.close()
         }

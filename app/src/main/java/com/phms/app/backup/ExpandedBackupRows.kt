@@ -1,19 +1,9 @@
 package com.phms.app.backup
 
-import androidx.sqlite.db.SimpleSQLiteQuery
-import androidx.sqlite.db.SupportSQLiteDatabase
-import com.phms.app.data.PhmsDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Exact, versioned columns for Room v9-v11 owner-owned tables.
- *
- * Keep the table/column identifiers hard-coded: backup JSON must never be allowed to
- * influence generated SQL. All rows are parsed and validated before any DELETE occurs.
- * The caller must invoke capture/restore inside the SAME Room transaction as the
- * older account-owned tables.
- */
+/** Read-only adapter for the official nested Room v11 plaintext v3. */
 internal object ExpandedBackupRows {
     private enum class Kind { LONG, DOUBLE, TEXT }
     private data class Column(val name: String, val kind: Kind, val nullable: Boolean = false)
@@ -21,11 +11,7 @@ internal object ExpandedBackupRows {
     private fun d(name: String, nullable: Boolean = false) = Column(name, Kind.DOUBLE, nullable)
     private fun s(name: String, nullable: Boolean = false) = Column(name, Kind.TEXT, nullable)
 
-    private data class Table(val name: String, val columns: List<Column>, val owned: Boolean = true) {
-        val fieldNames = columns.map { it.name }
-        val insertSql = "INSERT INTO `$name` (" + fieldNames.joinToString(",") { "`$it`" } +
-            ") VALUES (" + fieldNames.joinToString(",") { "?" } + ")"
-    }
+    private data class Table(val name: String, val columns: List<Column>, val owned: Boolean = true)
 
     private val vitals = Table("vital_signs", listOf(
         l("id"), l("userId"), s("type"), d("value1"), d("value2", true),
@@ -52,44 +38,11 @@ internal object ExpandedBackupRows {
     private const val MAX_ROWS = 100_000
     private const val MAX_TEXT_CHARS = 1_000_000
 
-    /** Called inside the snapshot transaction, so no concurrent write can split the snapshot. */
-    fun capture(db: PhmsDatabase, userId: Long): JSONObject {
-        val sql = db.openHelper.writableDatabase
-        val output = JSONObject()
-        for (table in tables) {
-            val query = if (table.owned)
-                SimpleSQLiteQuery("SELECT * FROM `${table.name}` WHERE userId = ?", arrayOf(userId))
-            else SimpleSQLiteQuery(
-                "SELECT d.* FROM alert_deliveries d JOIN alerts a ON a.id = d.alertId WHERE a.userId = ?",
-                arrayOf(userId)
-            )
-            val array = JSONArray()
-            sql.query(query).use { cursor ->
-                val positions = table.fieldNames.map { name -> cursor.getColumnIndexOrThrow(name) }
-                while (cursor.moveToNext()) {
-                    check(array.length() < MAX_ROWS) { "Too many ${table.name} rows" }
-                    val item = JSONObject()
-                    for ((index, column) in table.columns.withIndex()) {
-                        val col = positions[index]
-                        val value: Any? = if (cursor.isNull(col)) null else when (column.kind) {
-                            Kind.LONG -> cursor.getLong(col)
-                            Kind.DOUBLE -> cursor.getDouble(col)
-                            Kind.TEXT -> cursor.getString(col)
-                        }
-                        item.put(column.name, value ?: JSONObject.NULL)
-                    }
-                    array.put(item)
-                }
-            }
-            output.put(table.name, array)
-        }
-        return output
-    }
-
     private data class Parsed(val table: Table, val rows: List<Array<Any?>>)
 
     /** Pure parsing: rejects malformed or cross-account payload before touching the database. */
     private fun parse(root: JSONObject, userId: Long): List<Parsed> {
+        require(root.keys().asSequence().toSet() == tables.map { it.name }.toSet()) { "Invalid nested backup sections" }
         val parsed = tables.map { table ->
             val source = root.getJSONArray(table.name)
             require(source.length() <= MAX_ROWS) { "Too many ${table.name} rows" }
@@ -105,9 +58,11 @@ internal object ExpandedBackupRows {
                     } else {
                         when (column.kind) {
                             Kind.LONG -> {
-                                val value = row.get(column.name)
-                                require(value is Number && value !is Double && value !is Float)
-                                row.getLong(column.name)
+                                when (val value = row.get(column.name)) {
+                                    is Int -> value.toLong()
+                                    is Long -> value
+                                    else -> throw IllegalArgumentException("Invalid backup integer")
+                                }
                             }
                             Kind.DOUBLE -> {
                                 val value = row.get(column.name)
@@ -137,27 +92,35 @@ internal object ExpandedBackupRows {
         return parsed
     }
 
-    /** Parse before the Room transaction. Returns a value safe to pass to replace(). */
-    internal fun validated(root: JSONObject, userId: Long): Rows = Rows.from(root, userId)
-
-    internal class Rows private constructor(private val parsed: List<Parsed>) {
-        companion object {
-            fun from(root: JSONObject, userId: Long): Rows = Rows(parse(root, userId))
-        }
-
-        fun replace(db: PhmsDatabase, userId: Long) {
-            val sql = db.openHelper.writableDatabase
-            // Delete children first. The outer Room transaction rolls everything back on error.
-            sql.execSQL("DELETE FROM alert_deliveries WHERE alertId IN (SELECT id FROM alerts WHERE userId = ?)",
-                arrayOf(userId))
-            for (table in tables.asReversed()) {
-                if (table == deliveries) continue
-                sql.execSQL("DELETE FROM `${table.name}` WHERE userId = ?", arrayOf(userId))
+    /** Deliveries are structurally checked by parse(), then discarded. */
+    fun toCanonical(root: JSONObject, userId: Long): JSONObject {
+        val parsed = parse(root, userId).associateBy { it.table }
+        fun rows(table: Table, fields: Map<String, String>, transform: (JSONObject) -> Unit = {}): JSONArray =
+            JSONArray().apply {
+                for (values in parsed.getValue(table).rows) {
+                    val item = JSONObject()
+                    table.columns.forEachIndexed { index, column ->
+                        fields[column.name]?.let { item.put(it, values[index] ?: JSONObject.NULL) }
+                    }
+                    transform(item)
+                    put(item)
+                }
             }
-            // Insert parents before children (alerts then deliveries).
-            for (item in parsed) for (values in item.rows) {
-                sql.execSQL(item.table.insertSql, values)
-            }
-        }
+
+        fun names(vararg fields: String) = fields.associateWith { it }
+
+        return JSONObject()
+            .put("vitalReadings", rows(vitals,
+                names("id", "type", "unit", "recordedAt", "updatedAt", "outOfLimit") +
+                    mapOf("value1" to "first", "value2" to "second")) { item ->
+                val flag = item.getLong("outOfLimit")
+                require(flag == 0L || flag == 1L) { "Invalid reading status" }
+                item.put("outOfLimit", flag == 1L)
+            })
+            .put("vitalLimits", rows(limits, names("type", "min1", "max1", "min2", "max2")))
+            .put("careRecords", rows(care, names("id", "kind", "title", "details", "status", "created")))
+            .put("alerts", rows(alerts,
+                names("id", "type", "sourceId", "sourceCode", "occurredAt", "detectedAt", "urgency", "seenAt", "dismissedAt") +
+                    mapOf("eventKey" to "key", "sourceRevision" to "revision")))
     }
 }

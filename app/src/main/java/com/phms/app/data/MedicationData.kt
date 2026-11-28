@@ -56,7 +56,9 @@ internal data class ReminderSchedule(
     /** When the owner acknowledged a PHMS demonstration interaction warning to schedule this medication (provisional Verify). */
     val interactionAcknowledgedAt: Long? = null,
     /** MON-001 / MON-002: this dose's dose-time interaction check (null on rows written before it existed). */
-    val doseCheck: DoseCheck? = null
+    val doseCheck: DoseCheck? = null,
+    /** A restored historical dose preserves its check for inspection but is never checked again. */
+    val restoredHistory: Boolean = false
 ) {
     fun encode(): String = JSONObject().put("dosage", dosage).put("frequency", frequency).put("time", time.toString())
         .put("start", start.toString()).put("end", end.toString()).put("reminders", remindersSent)
@@ -66,6 +68,7 @@ internal data class ReminderSchedule(
             reservedAt?.let { put("reservedAt", it) }
             series?.let { put("series", it) }
             interactionAcknowledgedAt?.let { put("interactionAck", it) }
+            if (restoredHistory) put("restoredHistory", true)
             when (val check = doseCheck) {
                 null -> Unit
                 DoseCheck.Pending -> put("doseCheck", "pending")
@@ -77,7 +80,8 @@ internal data class ReminderSchedule(
 
     /** The same schedule with no reminder state (for a successor dose); the series is kept; its own dose-time check is pending. */
     fun fresh(): ReminderSchedule =
-        copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null, doseCheck = DoseCheck.Pending)
+        copy(remindersSent = 0, lastReminderAt = null, reservation = null, reservedAt = null,
+            doseCheck = DoseCheck.Pending, restoredHistory = false)
 
     fun at(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Long = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
 
@@ -121,7 +125,8 @@ internal data class ReminderSchedule(
                 if (j.has("reservedAt")) j.getLong("reservedAt") else null,
                 if (j.has("series")) j.getLong("series") else null,
                 if (j.has("interactionAck")) j.getLong("interactionAck") else null,
-                decodeDoseCheck(j)
+                decodeDoseCheck(j),
+                if (j.has("restoredHistory")) j.get("restoredHistory") as Boolean else false
             ).also {
                 require((it.series ?: 1) > 0)
                 require(it.remindersSent >= 0 && (it.lastReminderAt ?: 0) >= 0)
@@ -194,6 +199,8 @@ private fun decodeDoseCheck(j: JSONObject): DoseCheck? {
 internal object MedicationDoses {
     const val KIND = "medication"
     const val RECORDED = "Recorded"
+    const val PAUSED_AFTER_RESTORE = "Paused after restore"
+    const val SKIPPED_DURING_RESUME = "Skipped when reminders resumed"
     const val TAKEN_SELF_REPORTED = "Taken (self-reported)"
     const val MISSED_SELF_REPORTED = "Missed (self-reported)"
     /** MED-005: no response after `MedicationReminderPolicy.MAX_REMINDERS` reminders that Android accepted. */
@@ -360,6 +367,43 @@ internal class MedicationRepository(
     }
 
     suspend fun markTaken(id: Long, nowMillis: Long): MedicationDoses.Finish = finish(id, MedicationDoses.TAKEN_SELF_REPORTED, nowMillis)
+
+    enum class ResumeBlocked { NOT_PAUSED, NO_FUTURE_DOSE, REVIEW_REQUIRED }
+
+    sealed interface ResumeResult {
+        data class Resumed(val dose: CareRecord) : ResumeResult
+        data class Blocked(val reason: ResumeBlocked) : ResumeResult
+    }
+
+    suspend fun resumeRestoredDose(id: Long, now: Long): ResumeResult = authorizedWrite {
+        val record = dao.find(id, userId)
+        if (record == null || record.kind != MedicationDoses.KIND || record.status != MedicationDoses.PAUSED_AFTER_RESTORE) {
+            return@authorizedWrite ResumeResult.Blocked(ResumeBlocked.NOT_PAUSED)
+        }
+        val schedule = ReminderSchedule.decode(record.details)?.takeIf {
+            it.dosage.isNotBlank() && it.frequency in setOf("Once", "Daily") && it.start <= it.end
+        } ?: return@authorizedWrite ResumeResult.Blocked(ResumeBlocked.NO_FUTURE_DOSE)
+        val at = if (schedule.frequency == "Once") {
+            schedule.first(now)?.takeIf { it == record.created }
+        } else schedule.first(maxOf(now, record.created - 1))
+        if (at == null) return@authorizedWrite ResumeResult.Blocked(ResumeBlocked.NO_FUTURE_DOSE)
+        val open = dao.openDoses(userId)
+        val review = InteractionReview.of(checker, userId, record.title, open)
+        if (InteractionPolicy.decide(review) != InteractionPolicy.Decision.SAVE || review.check.sameName.isNotEmpty()) {
+            return@authorizedWrite ResumeResult.Blocked(ResumeBlocked.REVIEW_REQUIRED)
+        }
+        val fresh = schedule.fresh().copy(interactionAcknowledgedAt = null)
+        if (at != record.created) {
+            val history = schedule.copy(restoredHistory = true).encode()
+            check(dao.archiveRestoredDose(id, userId, history) == 1)
+            val next = record.copy(id = 0, created = at, status = MedicationDoses.RECORDED,
+                details = fresh.copy(series = MedicationSeries.idOf(id, schedule.series)).encode())
+            return@authorizedWrite ResumeResult.Resumed(next.copy(id = dao.insert(next)))
+        }
+        val details = fresh.encode()
+        check(dao.resumeRestoredDose(id, userId, details, at) == 1)
+        ResumeResult.Resumed(record.copy(details = details, status = MedicationDoses.RECORDED))
+    }
 
     suspend fun markMissed(id: Long, nowMillis: Long): MedicationDoses.Finish = finish(id, MedicationDoses.MISSED_SELF_REPORTED, nowMillis)
 

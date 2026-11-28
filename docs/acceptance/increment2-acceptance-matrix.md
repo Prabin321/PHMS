@@ -26,8 +26,15 @@ Both run in one `MainActivity` session, with real screens, the app's single logi
 
 | Req | SRA requires | Implemented | Tests | Status |
 | --- | --- | --- | --- | --- |
-| SRCH-001 | Search the signed-in user's records by keyword and category | Vital Signs, Diet, Notes and taken Medication. Vital Signs matches type, full local card timestamp, values and stored unit | `VitalSignsSearchTest`, `VitalSignsSearchNavigationTest`, `VitalSignsSearchSessionTest`, `ImportedFeatureTest` | **Partial:** Appointment search lacks a provider |
+| SRCH-001 | Search the signed-in user's records by keyword and category | Vital Signs, Diet, Notes, taken Medication and stored Appointments | `VitalSignsSearchTest`, `VitalSignsSearchNavigationTest`, `VitalSignsSearchSessionTest`, `ImportedFeatureTest`, `AppointmentBackupTest` | Formal acceptance pending |
 | SRCH-002 | Show “No results found” after a search with no matches and keep the search form open | A nonmatching Vital Signs keyword clears the previous result and leaves the category and keyword controls visible | `VitalSignsSearchNavigationTest` | Vital Signs UI path covered; formal acceptance pending |
+
+## Backup and restore
+
+| Req | SRA requires | Implemented | Tests | Status |
+| --- | --- | --- | --- | --- |
+| DM-004 | Encrypt and upload health records and record the last backup date | V4 captures supported owner records including Appointments and Monitoring history. Contact details and operational deliveries are excluded. Existing AES-GCM envelope and Drive transport are used | `AppointmentBackupTest`, `ExpandedBackupStoreTest`, `EncryptedBackupCodecTest` | **Partial:** live Drive round trip unverified |
+| DM-005 | Restore the selected backup after confirmation | V2 plus both historical v3 layouts and v4, with owner-scoped atomic restore, preserved live consent, paused schedules and historical alerts without delivery work | `MaintenanceBackupStoreTest`, `ExpandedBackupStoreTest`, `AppointmentBackupTest`, `RestoredMedicationScreenTest` | **Partial:** installation key required; live Drive restore unverified |
 
 ## Monitoring
 

@@ -29,6 +29,9 @@ internal interface MonitoringDao {
     @Query("SELECT * FROM alerts WHERE userId = :userId ORDER BY detectedAt DESC, occurredAt DESC, id DESC")
     suspend fun alerts(userId: Long): List<AlertEntity>
 
+    @Query("DELETE FROM alerts WHERE userId = :userId")
+    suspend fun deleteForRestore(userId: Long)
+
     @Query("SELECT * FROM alerts WHERE id = :id AND userId = :userId")
     suspend fun alert(id: Long, userId: Long): AlertEntity?
 

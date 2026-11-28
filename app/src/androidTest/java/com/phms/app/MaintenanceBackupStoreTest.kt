@@ -12,8 +12,14 @@ import com.phms.app.data.PhmsDatabase
 import com.phms.app.data.VitalSignEntity
 import com.phms.app.data.VitalLimitEntity
 import com.phms.app.data.CareRecord
-import com.phms.app.data.AlertEntity
-import com.phms.app.data.AlertDeliveryEntity
+import com.phms.app.data.MedicationDoses
+import com.phms.app.data.MonitoringRowMapper
+import com.phms.app.data.ReminderSchedule
+import com.phms.app.monitoring.MonitoringEvent
+import java.time.LocalDate
+import java.time.LocalTime
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.flow.first
 import com.phms.app.features.HealthStore
 import com.phms.app.features.Food
@@ -143,68 +149,75 @@ class MaintenanceBackupStoreTest {
 
 
     @Test
-    fun fullRoomV11SnapshotRestoresVitalsMonitoringAndCareWithoutChangingOtherAccounts() = runBlocking {
+    fun officialNestedV3RestoresHistoryWithoutReplayingMedicationOrDeliveries() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, PhmsDatabase::class.java).build()
         try {
             val users = UserRepository(db.userDao())
             val owner = (users.register(input("OwnerBakV11")) as RegistrationResult.Success).accountId
-            val another = (users.register(input("OtherBakV11")) as RegistrationResult.Success).accountId
-            val ownVitalId = db.vitalSignDao().insert(VitalSignEntity(
-                userId = owner, type = VitalSignEntity.TYPE_HEART_RATE,
-                value1 = 150.0, unit = VitalSignEntity.UNIT_BPM,
-                recordedAt = 1700000000000L, outOfLimit = true
-            ))
-            db.vitalLimitDao().insert(VitalLimitEntity(
-                userId = owner, type = VitalSignEntity.TYPE_HEART_RATE,
-                min1 = 50.0, max1 = 100.0
-            ))
-            val alertId = db.monitoringDao().insertAlert(AlertEntity(
-                userId = owner, type = "VITAL_OUT_OF_LIMIT", eventKey = "backup-test-unique",
-                sourceId = ownVitalId, sourceRevision = 0, sourceCode = VitalSignEntity.TYPE_HEART_RATE,
-                occurredAt = 1700000000000L, detectedAt = 1700000000001L, urgency = "NORMAL"
-            ))
-            db.monitoringDao().insertDeliveries(listOf(AlertDeliveryEntity(
-                alertId = alertId, channel = "LOCAL_NOTIFICATION", recipientKey = "owner",
-                state = "PENDING", attempts = 0, nextAttemptAt = 1700000001000L
-            )))
-            val careId = db.careDao().insert(CareRecord(
-                userId = owner, kind = "medication", title = "Test medication",
-                details = "{}", status = "Recorded"
-            ))
-            val anotherVitalId = db.vitalSignDao().insert(VitalSignEntity(
-                userId = another, type = VitalSignEntity.TYPE_HEART_RATE,
-                value1 = 72.0, unit = VitalSignEntity.UNIT_BPM,
-                recordedAt = 1700000000002L
-            ))
+            val other = (users.register(input("OtherBakV11")) as RegistrationResult.Success).accountId
+            val instant = 1700000000000L
+            val own = VitalSignEntity(userId = owner, type = VitalSignEntity.TYPE_HEART_RATE,
+                value1 = 150.0, unit = VitalSignEntity.UNIT_BPM, recordedAt = instant, outOfLimit = true)
+            val oldVital = db.vitalSignDao().insert(own)
+            val foreignVital = db.vitalSignDao().insert(own.copy(userId = other, value1 = 72.0))
+            val day = LocalDate.of(2027, 2, 10)
+            val schedule = ReminderSchedule("Fictional dosage", "Once", LocalTime.NOON, day, day)
+            val due = schedule.at(day)
+            val oldDose = db.careDao().insert(CareRecord(userId = owner, kind = "medication", title = "Fictional medicine",
+                details = schedule.encode(), status = "Recorded", created = due))
+            val event = MonitoringEvent.VitalOutOfLimit(owner, oldVital, 0, own.type, instant, instant + 1)
+            val originalAlert = MonitoringRowMapper.alertEntity(event)
+            val oldAlert = db.monitoringDao().insertAlert(originalAlert)
+            val nil = JSONObject.NULL
+            val legacyCare = JSONObject().put("id", oldDose).put("userId", owner).put("kind", "medication")
+                .put("title", "Fictional medicine").put("details", schedule.encode()).put("status", "Recorded").put("created", due)
+            val nested = JSONObject()
+                .put("vital_signs", JSONArray().put(JSONObject().put("id", oldVital).put("userId", owner)
+                    .put("type", own.type).put("value1", 150).put("value2", nil).put("unit", own.unit)
+                    .put("recordedAt", instant).put("updatedAt", 0).put("outOfLimit", 1)))
+                .put("vital_limits", JSONArray().put(JSONObject().put("id", 1).put("userId", owner)
+                    .put("type", own.type).put("min1", 50).put("max1", 100).put("min2", nil).put("max2", nil)))
+                .put("care_records", JSONArray().put(legacyCare))
+                .put("alerts", JSONArray().put(JSONObject().put("id", oldAlert).put("userId", owner)
+                    .put("type", originalAlert.type).put("eventKey", originalAlert.eventKey)
+                    .put("sourceId", oldVital).put("sourceRevision", 0).put("sourceCode", own.type)
+                    .put("occurredAt", instant).put("detectedAt", instant + 1).put("urgency", originalAlert.urgency)
+                    .put("seenAt", instant + 2).put("dismissedAt", nil)))
+                .put("alert_deliveries", JSONArray().put(JSONObject().put("id", 1).put("alertId", oldAlert)
+                    .put("channel", "LOCAL_NOTIFICATION").put("recipientKey", "owner").put("state", "PENDING")
+                    .put("attempts", 0).put("nextAttemptAt", instant + 1).put("claimedAt", nil).put("leaseUntil", nil)
+                    .put("lastFailureCode", nil).put("resultCode", nil).put("finishedAt", nil).put("rowVersion", 0)))
+
             val store = MaintenanceBackupStore(db)
-            val snapshot = store.capture(owner) { true }
-            val root = org.json.JSONObject(snapshot.toString(Charsets.UTF_8))
-            assertEquals(3, root.getInt("version"))
-            assertEquals(1, root.getJSONObject("roomV11").getJSONArray("alert_deliveries").length())
+            val legacy = JSONObject(store.capture(owner) { true }.toString(Charsets.UTF_8)).apply {
+                for (key in listOf("vitalReadings", "vitalLimits", "careRecords", "alerts")) remove(key)
+                put("version", 3).put("roomV11", nested)
+            }
+            val codec = EncryptedBackupCodec()
+            val archive = codec.encrypt(owner, legacy.toString().toByteArray())
+            store.restore(owner, codec.decrypt(owner, archive)) { true }
+            val reading = db.vitalSignDao().readingsForBackup(owner).single()
+            assertNotEquals(oldVital, reading.id)
+            assertEquals(150.0, reading.value1, 0.0)
+            assertEquals(72.0, db.vitalSignDao().getById(foreignVital, other)!!.value1, 0.0)
+            val paused = db.careDao().backupRecords(owner).single()
+            assertNotEquals(oldDose, paused.id)
+            assertEquals(MedicationDoses.PAUSED_AFTER_RESTORE, paused.status)
+            val alert = db.monitoringDao().alerts(owner).single()
+            assertEquals(reading.id, alert.sourceId)
+            assertEquals(instant + 2, alert.seenAt)
+            assertTrue(db.monitoringDao().deliveriesForAlert(alert.id, owner).isEmpty())
+            assertEquals(100.0, db.vitalLimitDao().getForUserAndType(owner, own.type)!!.max1, 0.0)
 
-            // Modify owner rows after capturing the backup.
-            db.vitalSignDao().updateReading(
-                ownVitalId, owner, 75.0, null, VitalSignEntity.UNIT_BPM,
-                1700000000000L, 1L, false
-            )
-            db.careDao().status(careId, owner, "Changed")
-            store.restore(owner, snapshot) { true }
-
-            assertEquals(150.0, db.vitalSignDao().getById(ownVitalId, owner)!!.value1, 0.001)
-            assertEquals(72.0, db.vitalSignDao().getById(anotherVitalId, another)!!.value1, 0.001)
-            assertEquals("Recorded", db.careDao().find(careId, owner)!!.status)
-            assertEquals(1, db.monitoringDao().alerts(owner).size)
-            assertEquals(1, db.monitoringDao().deliveriesForAlert(alertId, owner).size)
-            assertEquals(100.0, db.vitalLimitDao().getForUserAndType(owner, VitalSignEntity.TYPE_HEART_RATE)!!.max1, 0.001)
-
-            val forged = org.json.JSONObject(snapshot.toString(Charsets.UTF_8))
-            forged.getJSONObject("roomV11").getJSONArray("care_records").getJSONObject(0).put("userId", another)
-            assertTrue(runCatching {
-                store.restore(owner, forged.toString().toByteArray()) { true }
-            }.isFailure)
-            assertEquals("Recorded", db.careDao().find(careId, owner)!!.status)
-            assertEquals(72.0, db.vitalSignDao().getById(anotherVitalId, another)!!.value1, 0.001)
+            legacyCare.put("userId", other)
+            assertTrue(runCatching { store.restore(owner, legacy.toString().toByteArray()) { true } }.isFailure)
+            assertEquals(paused, db.careDao().backupRecords(owner).single())
+            assertEquals(72.0, db.vitalSignDao().getById(foreignVital, other)!!.value1, 0.0)
+            legacyCare.put("userId", owner)
+            nested.getJSONArray("alert_deliveries").getJSONObject(0).put("alertId", oldAlert + 100)
+            assertTrue(runCatching { store.restore(owner, legacy.toString().toByteArray()) { true } }.isFailure)
+            assertEquals(alert, db.monitoringDao().alerts(owner).single())
         } finally {
             db.close()
         }

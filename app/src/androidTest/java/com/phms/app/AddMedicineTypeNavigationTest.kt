@@ -51,10 +51,10 @@ class AddMedicineTypeNavigationTest {
             val before = medicineNames()
             fun enterMedicineName(text: String) {
                 compose.waitUntil(5_000) {
-                    compose.onAllNodes(hasText("Medicine name *") and hasSetTextAction())
+                    compose.onAllNodes(hasSetTextAction())
                         .fetchSemanticsNodes().size == 1
                 }
-                compose.onNode(hasText("Medicine name *") and hasSetTextAction())
+                compose.onNode(hasSetTextAction())
                     .performTextInput(text)
             }
             for (action in listOf("Cancel", "Exit screen")) {

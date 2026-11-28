@@ -263,7 +263,7 @@ internal fun ExportDataScreen(
         Text("Export Data", style = MaterialTheme.typography.headlineMedium)
         Text("Files are saved through Android. Opening CSV or PDF files in another app requires a compatible viewer; use Preview or Share if no viewer is installed.", style = MaterialTheme.typography.bodySmall)
         Text(
-            "Export includes account contact information, doctors, medicine types, Diet, Weight, and Notes. " +
+            "Export includes account contact information, doctors, appointments, medicine types, Diet, Weight, Notes, vital signs, medication history, communication, and monitoring alerts. " +
                 "Credentials, password hashes, security answers, and encryption keys are excluded."
         )
         Button(

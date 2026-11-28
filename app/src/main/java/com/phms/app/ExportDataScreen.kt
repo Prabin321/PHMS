@@ -260,7 +260,7 @@ internal fun ExportDataScreen(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Export Data", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Export Data")
         Text("Files are saved through Android. Opening CSV or PDF files in another app requires a compatible viewer; use Preview or Share if no viewer is installed.", style = MaterialTheme.typography.bodySmall)
         Text(
             "Export includes account contact information, doctors, appointments, medicine types, Diet, Weight, Notes, vital signs, medication history, communication, and monitoring alerts. " +

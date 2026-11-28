@@ -9,6 +9,12 @@ import com.phms.app.data.DoctorRepository
 import com.phms.app.data.MedicineTypeRepository
 import com.phms.app.data.MedicineTypeSaveResult
 import com.phms.app.data.PhmsDatabase
+import com.phms.app.data.VitalSignEntity
+import com.phms.app.data.VitalLimitEntity
+import com.phms.app.data.CareRecord
+import com.phms.app.data.AlertEntity
+import com.phms.app.data.AlertDeliveryEntity
+import kotlinx.coroutines.flow.first
 import com.phms.app.features.HealthStore
 import com.phms.app.features.Food
 import com.phms.app.features.Weight
@@ -18,8 +24,8 @@ import com.phms.app.data.RegistrationInput
 import com.phms.app.data.RegistrationResult
 import com.phms.app.data.UserRepository
 import javax.crypto.AEADBadTagException
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -131,6 +137,75 @@ class MaintenanceBackupStoreTest {
             val rejected = runCatching { store.restore(owner, malformed) { true } }
             assertTrue(rejected.isFailure)
             assertEquals("Dr. Keep", repository.observeDoctors().first().single().name)
+        } finally {
+            db.close()
+        }
+    }
+
+
+    @Test
+    fun fullRoomV11SnapshotRestoresVitalsMonitoringAndCareWithoutChangingOtherAccounts() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, PhmsDatabase::class.java).build()
+        try {
+            val users = UserRepository(db.userDao())
+            val owner = (users.register(input("OwnerBakV11")) as RegistrationResult.Success).accountId
+            val another = (users.register(input("OtherBakV11")) as RegistrationResult.Success).accountId
+            val ownVitalId = db.vitalSignDao().insert(VitalSignEntity(
+                userId = owner, type = VitalSignEntity.TYPE_HEART_RATE,
+                value1 = 150.0, unit = VitalSignEntity.UNIT_BPM,
+                recordedAt = 1700000000000L, outOfLimit = true
+            ))
+            db.vitalLimitDao().insert(VitalLimitEntity(
+                userId = owner, type = VitalSignEntity.TYPE_HEART_RATE,
+                min1 = 50.0, max1 = 100.0
+            ))
+            val alertId = db.monitoringDao().insertAlert(AlertEntity(
+                userId = owner, type = "VITAL_OUT_OF_LIMIT", eventKey = "backup-test-unique",
+                sourceId = ownVitalId, sourceRevision = 0, sourceCode = VitalSignEntity.TYPE_HEART_RATE,
+                occurredAt = 1700000000000L, detectedAt = 1700000000001L, urgency = "NORMAL"
+            ))
+            db.monitoringDao().insertDeliveries(listOf(AlertDeliveryEntity(
+                alertId = alertId, channel = "LOCAL_NOTIFICATION", recipientKey = "owner",
+                state = "PENDING", attempts = 0, nextAttemptAt = 1700000001000L
+            )))
+            val careId = db.careDao().insert(CareRecord(
+                userId = owner, kind = "medication", title = "Test medication",
+                details = "{\\\"test\\\":true}", status = "Recorded"
+            ))
+            val anotherVitalId = db.vitalSignDao().insert(VitalSignEntity(
+                userId = another, type = VitalSignEntity.TYPE_HEART_RATE,
+                value1 = 72.0, unit = VitalSignEntity.UNIT_BPM,
+                recordedAt = 1700000000002L
+            ))
+            val store = MaintenanceBackupStore(db)
+            val snapshot = store.capture(owner) { true }
+            val root = org.json.JSONObject(snapshot.toString(Charsets.UTF_8))
+            assertEquals(3, root.getInt("version"))
+            assertEquals(1, root.getJSONObject("roomV11").getJSONArray("alert_deliveries").length())
+
+            // Modify owner rows after capturing the backup.
+            db.vitalSignDao().updateReading(
+                ownVitalId, owner, 75.0, null, VitalSignEntity.UNIT_BPM,
+                1700000000000L, 1L, false
+            )
+            db.careDao().status(careId, owner, "Changed")
+            store.restore(owner, snapshot) { true }
+
+            assertEquals(150.0, db.vitalSignDao().getById(ownVitalId, owner)!!.value1, 0.001)
+            assertEquals(72.0, db.vitalSignDao().getById(anotherVitalId, another)!!.value1, 0.001)
+            assertEquals("Recorded", db.careDao().find(careId, owner)!!.status)
+            assertEquals(1, db.monitoringDao().alerts(owner).size)
+            assertEquals(1, db.monitoringDao().deliveriesForAlert(alertId, owner).size)
+            assertEquals(100.0, db.vitalLimitDao().getForUserAndType(owner, VitalSignEntity.TYPE_HEART_RATE)!!.max1, 0.001)
+
+            val forged = org.json.JSONObject(snapshot.toString(Charsets.UTF_8))
+            forged.getJSONObject("roomV11").getJSONArray("care_records").getJSONObject(0).put("userId", another)
+            assertTrue(runCatching {
+                store.restore(owner, forged.toString().toByteArray()) { true }
+            }.isFailure)
+            assertEquals("Recorded", db.careDao().find(careId, owner)!!.status)
+            assertEquals(72.0, db.vitalSignDao().getById(anotherVitalId, another)!!.value1, 0.001)
         } finally {
             db.close()
         }

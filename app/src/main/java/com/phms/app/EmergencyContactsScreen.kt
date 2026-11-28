@@ -99,7 +99,9 @@ internal fun EmergencyContactsScreen(repository: DesigneeRepository, onExit: () 
     BackHandler(onBack = { if (editing != null) editing = null else onExit() })
     val contacts = display.displayed()
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 16.dp)
+        .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         Text(EMERGENCY_CONTACTS_TITLE, style = MaterialTheme.typography.headlineMedium)
         Text(EMERGENCY_CONTACTS_NOTE, style = MaterialTheme.typography.bodyMedium)

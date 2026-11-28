@@ -27,7 +27,7 @@ data class Weight(val day: String, val kilograms: Double)
 
 enum class NoteType(val label: String, val fields: List<String>) {
     GENERAL("General Note", listOf("Title", "Message")),
-    APPOINTMENT("Doctor Appointment", listOf("Doctor", "Appointment date (YYYY-MM-DD)", "Visit notes")),
+    APPOINTMENT("Doctor Appointment", listOf("Doctor", "Appointment date (YYYY-MM-DD)")),
     RECIPE("Recipe", listOf("Recipe name", "Ingredients", "Steps", "Calories", "Cook time (minutes)", "Rating (1–5)")),
     DIET("Diet Description", listOf("Diet name", "Type of diet", "Description", "Goal", "Calories", "Foods to avoid")),
     ARTICLE("Health Article", listOf("Article name", "Article author", "Description", "Sources", "Date written (YYYY-MM-DD)"))

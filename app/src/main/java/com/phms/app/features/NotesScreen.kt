@@ -11,7 +11,7 @@ import androidx.compose.runtime.*
 import java.time.LocalDate
 
 @Composable
-internal fun NotesScreen(store: HealthStore, userId: String, author: String, onExit: () -> Unit) {
+internal fun NotesScreen(store: HealthStore, userId: String, author: String, onExit: () -> Unit, appointmentsOnly: Boolean = false) {
     var notes by remember { mutableStateOf<List<HealthNote>>(emptyList()) }
     var editor by remember { mutableStateOf<HealthNote?>(null) }
     var deleting by remember { mutableStateOf<HealthNote?>(null) }
@@ -24,7 +24,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
     LaunchedEffect(userId) { reload() }
 
     FeaturePage {
-        Heading("Notes")
+        Heading(if (appointmentsOnly) "Appointments" else "Notes")
         TextButton(
             onClick = { editor = null; deleting = null; onExit() },
             enabled = !task.busy
@@ -35,7 +35,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
         }
         val draft = editor
         if (draft != null) {
-            NoteEditor(draft, task.busy, cancel = { editor = null }) { saved ->
+            NoteEditor(draft, task.busy, cancel = { editor = null }, appointmentsOnly = appointmentsOnly) { saved ->
                 task.run({
                     store.saveNote(userId, saved)
                     store.notes(userId)
@@ -45,14 +45,15 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                 }
             }
         } else {
-            Button(onClick = { editor = HealthNote(author = author) }, enabled = !task.busy && author.isNotBlank()) { Text("Add note") }
-            Field("Find a note or article", query) { query = it }
+            Button(onClick = { editor = HealthNote(author = author, type = if (appointmentsOnly) NoteType.APPOINTMENT else NoteType.GENERAL) }, enabled = !task.busy && author.isNotBlank()) { Text(if (appointmentsOnly) "Add appointment" else "Add note") }
+            Field(if (appointmentsOnly) "Find an appointment" else "Find a note or article", query) { query = it }
             val keyword = query.trim()
             val matches = notes.filter { note ->
+                (!appointmentsOnly || note.type == NoteType.APPOINTMENT) &&
                 listOf(note.title, note.message, note.type.label, note.author)
                     .plus(note.fields.values).any { it.contains(keyword, ignoreCase = true) }
             }
-            if (keyword.isEmpty()) {
+            if (!appointmentsOnly && keyword.isEmpty()) {
                 Text("Recommended articles from your saved collection")
                 Text("Shown by most recent written date; no external articles are fetched.")
                 val articles = notes.filter { it.type == NoteType.ARTICLE }
@@ -64,7 +65,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
                 }
                 HorizontalDivider()
             }
-            if (matches.isEmpty() && !task.busy) Text(if (keyword.isEmpty()) "No notes saved." else "No results found")
+            if (matches.isEmpty() && !task.busy) Text(if (keyword.isEmpty()) (if (appointmentsOnly) "No appointments saved." else "No notes saved.") else "No results found")
             matches.forEach { note ->
                 Text(note.title)
                 Text("${note.type.label} · Priority ${note.priority} · #${note.id}")
@@ -101,7 +102,7 @@ internal fun NotesScreen(store: HealthStore, userId: String, author: String, onE
 
 @Composable
 private fun NoteEditor(
-    note: HealthNote, busy: Boolean, cancel: () -> Unit, save: (HealthNote) -> Unit
+    note: HealthNote, busy: Boolean, cancel: () -> Unit, appointmentsOnly: Boolean = false, save: (HealthNote) -> Unit
 ) {
     var type by remember(note) { mutableStateOf(note.type) }
     var priority by remember(note) { mutableStateOf(note.priority) }
@@ -112,7 +113,7 @@ private fun NoteEditor(
     var error by remember(note) { mutableStateOf("") }
 
     Text(if (note.id == 0L) "New note" else "Note #${note.id}")
-    Choice("Type", type, NoteType.entries, { it.label }) {
+    if (!appointmentsOnly) Choice("Type", type, NoteType.entries, { it.label }) {
         if (type != it) {
             details = emptyMap()
             favorite = false
@@ -145,6 +146,9 @@ private fun NoteEditor(
             type in listOf(NoteType.RECIPE, NoteType.DIET) && (values["Calories"]?.toIntOrNull() ?: -1) < 0 -> "Enter a whole number of calories."
             type == NoteType.RECIPE && (values["Cook time (minutes)"]?.toIntOrNull() ?: -1) < 0 -> "Enter a valid cook time."
             type == NoteType.RECIPE && (values["Rating (1–5)"]?.toIntOrNull() ?: 0) !in 1..5 -> "Enter a rating from 1 to 5."
+            type == NoteType.APPOINTMENT && runCatching {
+                LocalDate.parse(values["Appointment date (YYYY-MM-DD)"].orEmpty())
+            }.isFailure -> "Enter a valid appointment date in YYYY-MM-DD format."
             type == NoteType.ARTICLE && runCatching {
                 LocalDate.parse(values.getValue("Date written (YYYY-MM-DD)"))
             }.getOrNull()?.toString()?.length != 10 -> "Enter a valid article date in YYYY-MM-DD format."

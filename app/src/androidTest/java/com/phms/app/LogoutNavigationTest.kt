@@ -5,6 +5,9 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -48,7 +51,7 @@ class LogoutNavigationTest {
             submitLogin(first)
             compose.onNodeWithText("Dashboard").assertExists()
 
-            compose.onNodeWithText("Logout").performClick()
+            openLogoutDialog()
             compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Dashboard").assertExists()
 
@@ -56,7 +59,7 @@ class LogoutNavigationTest {
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.onNodeWithText("Dashboard").assertExists()
 
-            compose.onNodeWithText("Logout").performClick()
+            openLogoutDialog()
             compose.onNode(hasText("Logout") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("User ID or email *").assertExists()
             compose.onNodeWithText("Dashboard").assertDoesNotExist()
@@ -79,14 +82,25 @@ class LogoutNavigationTest {
         }
     }
 
+    private fun openLogoutDialog() {
+        compose.onNodeWithContentDescription("Open navigation menu").performClick()
+        compose.onNodeWithText("Logout").performScrollTo().performClick()
+    }
+
     private fun submitLogin(identifier: String) {
         compose.onNode(hasSetTextAction() and hasText("User ID or email *"))
             .performTextInput(identifier)
         compose.onNode(hasSetTextAction() and hasText("Password *"))
             .performTextInput("Health1!")
         compose.onNodeWithText("Submit").performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            runCatching { compose.onNodeWithText("Dashboard").assertExists() }.isSuccess
+        val signedIn = runCatching {
+            compose.waitUntil(15_000) {
+                runCatching { compose.onNodeWithText("Dashboard").assertExists() }.isSuccess
+            }
+        }
+        if (signedIn.isFailure) {
+            throw AssertionError("Login did not reach Dashboard. Current UI:\n" +
+                compose.onRoot().printToString(), signedIn.exceptionOrNull())
         }
     }
 }

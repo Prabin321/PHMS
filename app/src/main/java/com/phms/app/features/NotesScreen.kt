@@ -1,13 +1,18 @@
 package com.phms.app.features
 
+import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.platform.LocalContext
 import java.time.LocalDate
 
 @Composable
@@ -117,8 +122,9 @@ private fun NoteEditor(
     var details by remember(note) { mutableStateOf(note.fields) }
     var favorite by remember(note) { mutableStateOf(note.favorite) }
     var error by remember(note) { mutableStateOf("") }
+    val context = LocalContext.current
 
-    Text(if (note.id == 0L) "New note" else "Note #${note.id}")
+    Text(if (appointmentsOnly) (if (note.id == 0L) "New appointment" else "Edit appointment") else (if (note.id == 0L) "New note" else "Note #${note.id}"))
     if (!appointmentsOnly) Choice("Type", type, NoteType.entries, { it.label }) {
         if (type != it) {
             details = emptyMap()
@@ -126,15 +132,38 @@ private fun NoteEditor(
             type = it
         }
     }
-    Choice("Priority", priority, (1..5).toList(), { it.toString() }) { priority = it }
+    if (!appointmentsOnly) Choice("Priority", priority, (1..5).toList(), { it.toString() }) { priority = it }
 
     Field(type.fields.first(), title) { title = it }
     if (type == NoteType.GENERAL) {
         Field("Message", message, multiline = true) { message = it }
     } else {
         type.fields.drop(1).forEach { label ->
-            Field(label, details[label].orEmpty(), label in listOf("Ingredients", "Steps", "Description")) {
-                details = details + (label to it)
+            if (type == NoteType.APPOINTMENT && label == "Appointment date (YYYY-MM-DD)") {
+                val selected = runCatching { LocalDate.parse(details[label]) }.getOrNull()
+                OutlinedButton(
+                    onClick = {
+                        val initial = selected ?: LocalDate.now()
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                details = details + (label to LocalDate.of(year, month + 1, day).toString())
+                                error = ""
+                            },
+                            initial.year,
+                            initial.monthValue - 1,
+                            initial.dayOfMonth
+                        ).show()
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("📅 " + (selected?.toString() ?: "Select appointment date"))
+                }
+            } else {
+                Field(label, details[label].orEmpty(), label in listOf("Ingredients", "Steps", "Description")) {
+                    details = details + (label to it)
+                }
             }
         }
     }

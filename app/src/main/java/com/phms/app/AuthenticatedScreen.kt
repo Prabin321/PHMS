@@ -319,11 +319,6 @@ internal fun AuthenticatedScreen(
                             modifier = Modifier.weight(1f), onClick = { onInteraction(); onExportData() }
                         )
                     }
-                    Text(
-                        "Other health modules will become available after team integration.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }

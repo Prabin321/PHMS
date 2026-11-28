@@ -49,10 +49,17 @@ class AddMedicineTypeNavigationTest {
             waitFor("Dashboard")
 
             val before = medicineNames()
-            val name = compose.onNode(hasText("Medicine name *") and hasSetTextAction())
+            fun enterMedicineName(text: String) {
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(hasText("Medicine name *") and hasSetTextAction())
+                        .fetchSemanticsNodes().size == 1
+                }
+                compose.onNode(hasText("Medicine name *") and hasSetTextAction())
+                    .performTextInput(text)
+            }
             for (action in listOf("Cancel", "Exit screen")) {
                 click("Add Medicine Type")
-                name.performTextInput("Draft $action")
+                enterMedicineName("Draft $action")
                 click(action)
                 waitFor("Dashboard")
                 assertEquals(before, medicineNames())
@@ -62,7 +69,7 @@ class AddMedicineTypeNavigationTest {
             click("Submit")
             compose.onNodeWithText("Enter a medicine name").assertExists()
             assertEquals(before, medicineNames())
-            name.performTextInput("TrialMedNew")
+            enterMedicineName("TrialMedNew")
             click("Submit")
             waitFor("Medicine type added successfully")
             assertEquals(before + "TrialMedNew", medicineNames())

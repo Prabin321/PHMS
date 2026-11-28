@@ -29,7 +29,7 @@ internal fun DeleteAccountScreen(login: LoginViewModel, onExit: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Delete Account", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Delete Account")
         Text(
             "Warning: deleting this account permanently removes its locally stored PHMS records. " +
                 "This cannot be undone. Other local accounts are not affected. " +

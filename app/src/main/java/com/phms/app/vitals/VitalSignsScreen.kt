@@ -173,11 +173,7 @@ internal fun VitalSignsScreen(service: VitalSignsService, onExit: () -> Unit) {
                 if (!compact) {
                     Text("Health tracking", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
-                Text(
-                    "Vital Signs",
-                    Modifier.semantics { heading() },
-                    style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium
-                )
+                com.phms.app.PhmsPageHeading("Vital Signs", compact = compact)
             }
         }
         val tabs: @Composable () -> Unit = {
@@ -261,7 +257,7 @@ private fun SessionEndedPanel(onExit: () -> Unit) {
         Modifier.fillMaxWidth().padding(16.dp).phmsContentPanel().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Vital Signs", style = MaterialTheme.typography.headlineMedium)
+        com.phms.app.PhmsPageHeading("Vital Signs")
         Text(SESSION_ENDED, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = onExit) { Text("Exit screen") }
     }

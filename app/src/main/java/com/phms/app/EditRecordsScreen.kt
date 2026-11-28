@@ -71,7 +71,7 @@ internal fun EditRecordsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Data Maintenance", color = MaterialTheme.colorScheme.primary)
-        Text("Edit Record", style = MaterialTheme.typography.headlineMedium)
+        PhmsPageHeading("Edit Record")
         if (notice != null) Text(notice!!, color = MaterialTheme.colorScheme.primary)
 
         val doctor = editingDoctor

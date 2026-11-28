@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -180,6 +181,10 @@ internal fun VitalSignsScreen(service: VitalSignsService, onExit: () -> Unit) {
             VitalsTab.entries.forEach { entry ->
                 Tab(
                     selected = tab == entry,
+                    colors = TabDefaults.tabColors(
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     onClick = { showTab(entry) },
                     enabled = !busy,
                     text = { Text(entry.label, textAlign = TextAlign.Center, softWrap = !compact) }

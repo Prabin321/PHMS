@@ -69,6 +69,7 @@ internal fun AuthenticatedScreen(
     onDiet: () -> Unit,
     onNotes: () -> Unit,
     onSearch: () -> Unit,
+    onAppointments: () -> Unit,
     onAddMedicineType: () -> Unit,
     onEditRecords: () -> Unit,
     onExportData: () -> Unit,
@@ -174,7 +175,10 @@ internal fun AuthenticatedScreen(
                         label = { Text("Search") }, selected = false,
                         onClick = { go(onSearch) }, modifier = Modifier.padding(horizontal = 12.dp)
                     )
-                    PendingItem("Appointments")
+                    NavigationDrawerItem(
+                        label = { Text("Appointments") }, selected = false,
+                        onClick = { go(onAppointments) }, modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     NavigationDrawerItem(
                         label = { Text("Doctors") }, selected = false,
                         onClick = { go(onDoctors) }, modifier = Modifier.padding(horizontal = 12.dp)

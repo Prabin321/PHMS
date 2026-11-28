@@ -133,7 +133,7 @@ internal fun AuthenticatedScreen(
                             )
                         )
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 18.dp)
+                        .padding(top = 18.dp, bottom = 36.dp)
                 ) {
                     AnimatedVisibility(
                         visible = menuOpen,

@@ -70,7 +70,7 @@ internal fun AlertsScreen(
 
     if (!repository.isSessionCurrent()) {
         Column(Modifier.fillMaxWidth().padding(16.dp).phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Alerts", style = MaterialTheme.typography.headlineMedium)
+            com.phms.app.PhmsPageHeading("Alerts")
             Text(ALERTS_SESSION_ENDED, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onExit) { Text("Exit screen") }
         }
@@ -108,7 +108,7 @@ internal fun AlertsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Monitoring", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text("Alerts", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+            com.phms.app.PhmsPageHeading("Alerts")
             Text(ALERTS_NOTE, style = MaterialTheme.typography.bodySmall)
             notificationCard()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -161,7 +161,9 @@ internal fun MedicationScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 16.dp)
+        .phmsContentPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("‹ Dashboard") }
         Text("💊 Medication", style = MaterialTheme.typography.headlineMedium)
         Text("Record an existing prescribed schedule. Reminders may be delayed by Android.")

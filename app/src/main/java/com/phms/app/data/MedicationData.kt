@@ -476,6 +476,14 @@ internal class CommunicationRepository(private val database: PhmsDatabase, priva
         dao.insert(CareRecord(userId = userId, kind = REPLY, title = title, details = body, status = "Unread"))
     }
 
+    suspend fun simulateReply(doctorName: String, postNotification: (Long, SessionBinding) -> Boolean): Boolean {
+        val id = recordReply("Simulated reply from $doctorName", "This is a fictional reply for the PHMS demonstration.")
+        var posted = false
+        // The save has committed. A replaced login must not post its pending notification.
+        check(session.runIfCurrent { posted = postNotification(id, session) }) { "Session ended or changed" }
+        return posted
+    }
+
     suspend fun markReplyRead(id: Long): Boolean = authorizedWrite { dao.read(id, userId) == 1 }
 
     private suspend fun <T> authorizedWrite(write: suspend () -> T): T {

@@ -1,31 +1,105 @@
 # Personal Health Monitoring System (PHMS)
 
-CSE 3310 Fall 2026, Team 13. Android app for multiple local users to record health information, manage medications and receive alerts. Requirements and authoritative schedule are in the signed PHMS SRA; implementation mapping is in `docs/`.
+Native Android application for organizing personal health records, medications, vital signs and daily health activities.
 
-## Current implementation decision
+![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF) ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4) ![SQLite](https://img.shields.io/badge/Room-SQLite-003B57) ![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84)
 
-The team selected **Kotlin + Jetpack Compose** and the GitHub repository has this scaffold (`com.phms.app`, minSdk 26). The signed SRA explicitly says **Java**. Obtain instructor/GTA approval and record a formal revision or exception before submission. This README does not override the SRA.
+## Overview
 
-## Documentation reading order
+Developed by Team 13 at The University of Texas at Arlington for CSE 3310, Fall 2026, PHMS brings multiple personal health management workflows into one Android application. The project follows a plan-driven software engineering lifecycle, including requirements, UML modeling, implementation, integration, testing and documentation.
 
-1. [`docs/requirements.md`](docs/requirements.md): signed SRA requirement ID map, 41 requirements.
-2. [`docs/engineering.md`](docs/engineering.md): Room schema, DAOs, session, validation and integration contracts.
-3. [`docs/techstack.md`](docs/techstack.md): Kotlin/Compose, Room, notifications, security and dependencies.
-4. [`docs/phases.md`](docs/phases.md): owners, build order, SRA milestones, checklists.
-5. [`docs/sra-change-log.md`](docs/sra-change-log.md): implementation decisions traced to the SRA.
-6. [`docs/acceptance-tests.md`](docs/acceptance-tests.md): functional, security and integration acceptance checklist.
-7. [`docs/google-drive-backup-setup.md`](docs/google-drive-backup-setup.md): encrypted Google Drive backup setup and limits.
+## Features
 
-## Local development
+| Module | Capabilities |
+| --- | --- |
+| Authentication | Registration, login, recovery, session management |
+| Vital signs | Blood pressure, glucose, cholesterol, heart rate, configurable limits |
+| Medication | Scheduling, reminders, demonstration interaction checks, taken/missed tracking |
+| Diet | Food records, calorie tracking, daily plans, weight |
+| Notes | General notes, recipes, diet descriptions, health articles |
+| Search | Health records and appointment history |
+| Monitoring | Local health alerts and medication notifications |
+| Communication | Doctors, emergency contacts, Android communication handoffs, simulated replies |
+| Data maintenance | Doctor and medicine-type management, editing, CSV/PDF export, encrypted backup/restore, account deletion |
 
-Open this repository in Android Studio, allow Gradle to sync, choose an Android 8.0+ emulator, and run the `app` configuration. On macOS/Linux run `sh gradlew assembleDebug testDebugUnitTest lintDebug` and, with an emulator running, `sh gradlew connectedDebugAndroidTest` from the repository root (`gradlew` is not marked executable in Git). Connected tests install and then uninstall `com.phms.app`, which deletes that install's `phms.db`; do not run them on a device whose PHMS data you need.
+## Technology and architecture
 
-## Collaboration
+- Kotlin, Jetpack Compose, Material 3
+- Room and SQLite; repositories, entities and DAOs
+- WorkManager and Android notifications
+- PBKDF2 password hashing and Android Keystore
+- Google Drive API for user-initiated encrypted backup
+- Gradle, JUnit, Android instrumentation and Compose UI tests
 
-`main` is the baseline. Prabin's `feature/registration-login` holds the canonical `PhmsDatabase` (`phms.db`), authentication, the single `SessionManager`, Data Maintenance and the integrated Diet, Notes and Search screens (originally from Isankumar's `diet-notes-search`). Sabik's `feature/database-session` is preserved but not merged; its Vital Signs entities/DAOs and backup protections were ported onto the local `integration/vital-signs-db` branch as Room version 9. Do not add a second Room database or `SessionManager`. Reserve the next Room version with the team before a schema change. Other modules integrate against the agreed entity/DAO contracts in `docs/engineering.md`. Keep requirements and engineering docs aligned with code changes.
+```mermaid
+flowchart TD
+    UI[Compose screens and navigation] --> Logic[Validation, session and feature logic]
+    Logic --> Repo[Repositories and DAOs]
+    Repo --> DB[(Room / SQLite)]
+    Logic --> Services[Notifications, export, backup and communication]
+```
 
-Do not commit actual health data, password secrets, local SDK configuration, or device database files. Android automatic platform backup is disabled (`android:allowBackup="false"`), and PHMS excludes its application data, including the database, from Android's standard cloud backup and Android-to-Android transfer mechanisms (exclude-all rules in `res/xml/data_extraction_rules.xml` and `res/xml/backup_rules.xml`). This has not been verified against every manufacturer-specific migration tool, and Android-to-iOS transfer behavior on Android 16 QPR2 (API 36.1) and higher is unresolved. Do not re-enable platform backup. The encrypted, user-initiated Google Drive backup/restore for DM-004/DM-005 (Prabin's `CloudBackupScreen`) is separate, uses the Drive API rather than Android's backup system, and is not affected by these rules; its end-to-end use is not yet verified. See `docs/engineering.md` section 13, item 6.
+The documented version 11 database snapshot contains 14 application tables and 3 infrastructure tables. Data engineering work includes relational constraints, account-specific isolation, indexing, schema migrations, structured exports and backup/restore validation.
 
-## Current status
+## Individual contributions — Prabin Uprety
 
-As of November 26, 2026: `main` contains only the Kotlin/Compose scaffold. `feature/registration-login` implements registration, login, recovery, session, doctors, medicine types, editing, export, account deletion, Google Drive backup code, and Diet/Notes/Search on Room version 8. `integration/vital-signs-db` (pushed for review) adds Vital Signs tables as version 9. `feature/vital-signs-ui` (pushed for review) implements Vital Signs VIT-001 to VIT-003 and VIT-004's local limit checking on that schema; VIT-004's Monitoring alert (MON-004 persistence and delivery) is not implemented, only a handoff interface. Monitoring, Medication and Communication are not implemented. Module code and test results must be checked before claiming completion; see `docs/engineering.md` for the latest verification record.
+Primary ownership: registration and login, and data maintenance. Contributions include account validation, authentication and session workflows, doctor and medicine-type records, editing, export, backup/restore integration, database integrity checks, module integration, interface consistency and final APK verification. Other modules were developed collaboratively by Team 13.
+
+## Getting started
+
+Requirements: Android Studio with Android SDK 37 and an Android 8.0 (API 26) or newer device/emulator.
+
+```bash
+git clone https://github.com/Prabin321/PHMS.git
+cd PHMS
+git checkout feature/registration-login
+```
+
+Open the project in Android Studio, sync Gradle and run the app configuration. Register a fictional test account on first launch.
+
+Windows build and unit tests:
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug
+```
+
+On macOS/Linux use `sh gradlew` with the same tasks. Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+
+With a disposable emulator connected, run `:app:connectedDebugAndroidTest` for instrumentation tests. **These tests can uninstall the app and erase local records; never use a device containing data you need.**
+
+## Verification
+
+The academic submission was built from application commit [9eeb42f](https://github.com/Prabin321/PHMS/commit/9eeb42f). The debug APK was successfully installed and manually tested on an emulator, and its identity was checked against the submitted executable. Database restoration checks compared record counts and vital-sign content. These checks do not imply that every requirement or external integration is fully validated.
+
+## Engineering documentation
+
+- [Requirements mapping](docs/requirements.md)
+- [Engineering architecture and contracts](docs/engineering.md)
+- [Technology stack](docs/techstack.md)
+- [Development phases](docs/phases.md)
+- [SRA change log](docs/sra-change-log.md)
+- [Acceptance tests](docs/acceptance-tests.md)
+- [Google Drive backup setup](docs/google-drive-backup-setup.md)
+
+These documents include historical development records; dated implementation status may precede the final integrated build. The original SRA specified Java; the implementation uses Kotlin/Compose. Refer to the change log for traceability rather than assuming formal approval.
+
+## Limitations and privacy
+
+- Doctor replies are simulated; communication handoffs do not prove external delivery.
+- Medication interaction data is illustrative, not clinically validated.
+- Notification delivery depends on permissions and Android background execution.
+- Encrypted cloud restoration depends on configuration and installation-specific key availability; cross-device restoration is not established.
+- Do not commit real health records, credentials, device databases or local SDK configuration. Android platform backup is deliberately disabled; do not enable it casually.
+
+## Future work
+
+Health trend visualization, longitudinal analytics, accessibility, clinically validated interaction data and secure multi-device synchronization.
+
+## Team
+
+Prabin Uprety · Sabik Ghimire · Isankumar Ghetiya · Mark Raj
+
+University of Texas at Arlington | CSE 3310 | Team 13 | Fall 2026
+
+**Educational project only.** PHMS is not a clinical diagnostic or treatment tool. Use fictional data for demonstrations.

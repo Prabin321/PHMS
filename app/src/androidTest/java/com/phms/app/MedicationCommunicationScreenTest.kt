@@ -1,11 +1,18 @@
 package com.phms.app
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
+import androidx.test.platform.app.InstrumentationRegistry
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -25,9 +32,12 @@ import com.phms.app.session.SessionManager
 import com.phms.app.ui.theme.PHMSTheme
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -51,7 +61,10 @@ class MedicationCommunicationScreenTest {
     }
 
     @After
-    fun tearDown() = db.close()
+    fun tearDown() {
+        session.logout()
+        db.close()
+    }
 
     private fun has(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
@@ -164,6 +177,176 @@ class MedicationCommunicationScreenTest {
         compose.setContent { PHMSTheme { MedicationScreen(repository, onExit = {}) } }
         compose.waitUntil(5_000) { has("Prescription complete") }
         assertTrue(has("Taken (self-reported)"))
+    }
+
+    @Test
+    fun simulationCommitsUnreadBeforePostingPrivateAndroidNotificationAndPersistsReadOnRelaunch() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val repository = communicationWithDoctor()
+        var show by mutableStateOf(true)
+        try {
+            compose.setContent {
+                PHMSTheme {
+                    if (show) CommunicationScreen(repository, onExit = {}, postSimulatedReplyNotification = { context, id, binding ->
+                        // Query Room from inside the post hook to prove notification follows the committed insert.
+                        assertEquals("Unread", repliesFor(alice).single().status)
+                        DoctorReplyNotification.post(context, id, binding)
+                    })
+                }
+            }
+            clickCommunication("Simulate incoming doctor reply")
+            compose.waitUntil(5_000) { has("Simulated reply saved in Communication.") }
+            compose.waitUntil(5_000) { replyNoticeTags(manager).size == 1 }
+            val notice = manager.activeNotifications.single { it.tag in replyNoticeTags(manager) }.notification
+            assertEquals("New reply from doctor", notice.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("A simulated doctor reply is available in Communication.",
+                notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(Notification.VISIBILITY_SECRET, notice.visibility)
+            assertNull(notice.contentIntent)
+
+            clickCommunication("Open reply")
+            compose.waitUntil(5_000) { has("This is a fictional reply for the PHMS demonstration.") }
+            assertEquals("Read", repliesFor(alice).single().status)
+            compose.waitUntil(5_000) { replyNoticeTags(manager).isEmpty() }
+            compose.runOnIdle { show = false }
+            compose.waitForIdle()
+            compose.runOnIdle { show = true }
+            compose.waitUntil(5_000) { has("Simulated reply from Dr. Alice") && has("Read") }
+            assertEquals("Read", repliesFor(alice).single().status)
+        } finally {
+            replyNoticeTags(manager).forEach { manager.cancel(it, DoctorReplyNotification.ID) }
+        }
+    }
+
+    @Test
+    fun simulationSaveFailureDoesNotAttemptNotification() {
+        val repository = communicationWithDoctor()
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_demo_reply BEFORE INSERT ON care_records " +
+                "WHEN NEW.kind = 'communication' BEGIN SELECT RAISE(ABORT, 'test'); END"
+        )
+        var attempts = 0
+        compose.setContent {
+            PHMSTheme { CommunicationScreen(repository, onExit = {}, postSimulatedReplyNotification = { _, _, _ -> attempts++; true }) }
+        }
+        clickCommunication("Simulate incoming doctor reply")
+        compose.waitUntil(5_000) { has("Could not save simulated reply.") }
+        assertEquals(0, attempts)
+        assertTrue(repliesFor(alice).isEmpty())
+    }
+
+    @Test
+    fun blockedNotificationLeavesReplyAccessibleAndSessionReplacementHidesIt() {
+        var repository by mutableStateOf(communicationWithDoctor())
+        compose.setContent {
+            PHMSTheme { CommunicationScreen(repository, onExit = {}, postSimulatedReplyNotification = { _, _, _ -> false }) }
+        }
+        clickCommunication("Simulate incoming doctor reply")
+        compose.waitUntil(5_000) { has("Android notifications are unavailable") }
+        assertTrue(has("Open notification settings"))
+        assertEquals("Unread", repliesFor(alice).single().status)
+        clickCommunication("Open reply")
+        compose.waitUntil(5_000) { has("This is a fictional reply for the PHMS demonstration.") }
+        session.logout()
+        compose.waitUntil(5_000) { has(COMMUNICATION_SESSION_ENDED) }
+        assertFalse(has("This is a fictional reply for the PHMS demonstration."))
+
+        compose.runOnIdle { repository = CommunicationRepository(db, bind(bob)) }
+        compose.waitUntil(5_000) { has("Recorded replies") }
+        assertFalse(has("Simulated reply from Dr. Alice"))
+        assertFalse(has("This is a fictional reply for the PHMS demonstration."))
+        assertFalse(has("Android notifications are unavailable"))
+        assertTrue(repliesFor(bob).isEmpty())
+    }
+
+    @Test
+    fun manualReplyActionStillSavesEnteredTextWithoutPostingNotification() {
+        val repository = communicationWithDoctor()
+        var attempts = 0
+        compose.setContent {
+            PHMSTheme { CommunicationScreen(repository, onExit = {}, postSimulatedReplyNotification = { _, _, _ -> attempts++; true }) }
+        }
+        compose.onNodeWithText("Message / reply text").performTextInput("Manually recorded fictional text")
+        clickCommunication("Record reply manually")
+        compose.waitUntil(5_000) { has("Reply recorded") }
+        assertEquals("Manually recorded fictional text", repliesFor(alice).single().details)
+        assertEquals("Unread", repliesFor(alice).single().status)
+        assertEquals(0, attempts)
+    }
+
+    @Test
+    fun openingOneOfTwoRepliesDismissesOnlyItsNoticeAndLogoutClearsTheOther() {
+        val manager = replyNotificationManager()
+        val repository = communicationWithDoctor()
+        compose.setContent { PHMSTheme { CommunicationScreen(repository, onExit = {}) } }
+        clickCommunication("Simulate incoming doctor reply")
+        compose.waitUntil(5_000) { replyNoticeTags(manager).size == 1 }
+        val older = replyNoticeTags(manager).single()
+        clickCommunication("Simulate incoming doctor reply")
+        compose.waitUntil(5_000) { replyNoticeTags(manager).size == 2 }
+        compose.onAllNodesWithText("Open reply")[0].performScrollTo().performClick()
+        compose.waitUntil(5_000) { replyNoticeTags(manager) == setOf(older) }
+        assertEquals(listOf("Read", "Unread"), repliesFor(alice).map { it.status })
+        session.logout()
+        compose.waitUntil(5_000) { replyNoticeTags(manager).isEmpty() }
+        assertEquals(listOf("Read", "Unread"), repliesFor(alice).map { it.status })
+    }
+
+    @Test
+    fun accountSwitchClearsOnlyPreviousSessionNoticeEvenIfOldCleanupRunsLate() {
+        val manager = replyNotificationManager()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val first = CommunicationRepository(db, bind(alice))
+        fun simulate(repository: CommunicationRepository) = runBlocking {
+            repository.simulateReply("Fictional doctor") { id, binding ->
+                DoctorReplyNotification.post(context, id, binding)
+            }
+        }
+        assertTrue(simulate(first))
+        compose.waitUntil(5_000) { replyNoticeTags(manager).size == 1 }
+        val oldTag = replyNoticeTags(manager).single()
+        val oldId = repliesFor(alice).single().id
+        val second = CommunicationRepository(db, bind(bob))
+        assertTrue(simulate(second))
+        DoctorReplyNotification.dismiss(oldId)
+        compose.waitUntil(5_000) {
+            val tags = replyNoticeTags(manager)
+            tags.size == 1 && oldTag !in tags
+        }
+        assertEquals("Unread", repliesFor(bob).single().status)
+        session.logout()
+        compose.waitUntil(5_000) { replyNoticeTags(manager).isEmpty() }
+    }
+
+    private fun replyNotificationManager(): NotificationManager {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return context.getSystemService(NotificationManager::class.java)
+    }
+
+    private fun replyNoticeTags(manager: NotificationManager): Set<String> =
+        manager.activeNotifications.mapNotNull { it.tag?.takeIf { tag -> tag.startsWith(DoctorReplyNotification.TAG_PREFIX) } }.toSet()
+
+    private fun communicationWithDoctor(): CommunicationRepository {
+        runBlocking { db.doctorDao().insert(DoctorEntity(userId = alice, name = "Dr. Alice", phone = null, email = null)) }
+        return CommunicationRepository(db, bind(alice))
+    }
+
+    private fun repliesFor(userId: Long) = runBlocking {
+        db.careDao().observe(userId, CommunicationRepository.REPLY).first()
+    }
+
+    private fun clickCommunication(label: String) {
+        compose.waitUntil(5_000) { has(label) }
+        compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
     @Test

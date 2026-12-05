@@ -1,7 +1,10 @@
 package com.phms.app
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.material3.AlertDialog
 import com.phms.app.data.StoredDesignee
 import androidx.activity.compose.BackHandler
@@ -36,6 +39,7 @@ import com.phms.app.data.CommunicationRepository
 import com.phms.app.data.DoctorEntity
 import com.phms.app.monitoring.AlertPresentation
 import com.phms.app.monitoring.AlertRecord
+import com.phms.app.session.SessionBinding
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -56,7 +60,12 @@ internal const val ALERT_FORWARDING_NOTE =
  * only validated alerts of this account, by their generic title (no database ids).
  */
 @Composable
-internal fun CommunicationScreen(repository: CommunicationRepository, onExit: () -> Unit, zone: ZoneId = ZoneId.systemDefault()) {
+internal fun CommunicationScreen(
+    repository: CommunicationRepository,
+    onExit: () -> Unit,
+    zone: ZoneId = ZoneId.systemDefault(),
+    postSimulatedReplyNotification: (Context, Long, SessionBinding) -> Boolean = DoctorReplyNotification::post
+) {
     val doctors = remember(repository) { repository.newDisplay(emptyList<DoctorEntity>()) }
     val replies = remember(repository) { repository.newDisplay(emptyList<CareRecord>()) }
     val outgoing = remember(repository) { repository.newDisplay(emptyList<CareRecord>()) }
@@ -85,10 +94,38 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
     BackHandler(onBack = onExit)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var subject by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    var feedback by remember { mutableStateOf("") }
+    var subject by remember(repository) { mutableStateOf("") }
+    var body by remember(repository) { mutableStateOf("") }
+    var feedback by remember(repository) { mutableStateOf("") }
     var openedReply by remember(repository) { mutableStateOf<CareRecord?>(null) }
+
+    var savingSimulation by remember(repository) { mutableStateOf(false) }
+    var simulationFeedback by remember(repository) { mutableStateOf("") }
+    var notificationUnavailable by remember(repository) { mutableStateOf(false) }
+
+    fun simulateReply(doctor: DoctorEntity) {
+        if (savingSimulation || !repository.isSessionCurrent()) return
+        savingSimulation = true
+        simulationFeedback = ""
+        notificationUnavailable = false
+        scope.launch {
+            try {
+                val posted = repository.simulateReply(doctor.name) { id, session ->
+                    postSimulatedReplyNotification(context, id, session)
+                }
+                notificationUnavailable = !posted
+                simulationFeedback = if (posted) "Simulated reply saved in Communication."
+                    else "Simulated reply saved. Android notifications are unavailable. Open it under Recorded replies."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                simulationFeedback = if (repository.isSessionCurrent()) "Could not save simulated reply. Please try again."
+                    else COMMUNICATION_SESSION_ENDED
+            } finally {
+                savingSimulation = false
+            }
+        }
+    }
 
     fun record(write: suspend () -> Unit, done: String) {
         scope.launch {
@@ -179,6 +216,10 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
                 }
             }
             TextButton(onClick = { record({ repository.recordReply(doctor.name + ": " + subject, body) }, "Reply recorded") }, enabled = body.isNotBlank()) { Text("Record reply manually") }
+            TextButton(onClick = { simulateReply(doctor) }, enabled = !savingSimulation) {
+                Text("Simulate incoming doctor reply")
+            }
+            Text("Demo only. No external inbox is connected.", style = MaterialTheme.typography.bodySmall)
         } } }
         HorizontalDivider()
         Text("Emergency contacts", style = MaterialTheme.typography.titleLarge)
@@ -219,13 +260,29 @@ internal fun CommunicationScreen(repository: CommunicationRepository, onExit: ()
         outgoing.displayed().forEach { Text(it.title); Text(it.details); Text(it.status); HorizontalDivider() }
         HorizontalDivider()
         Text("Recorded replies", style = MaterialTheme.typography.titleLarge)
+        if (simulationFeedback.isNotBlank()) Text(simulationFeedback)
+        if (notificationUnavailable) {
+            TextButton(onClick = {
+                if (repository.isSessionCurrent()) {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        simulationFeedback = "Simulated reply saved. Open Android Settings to manage PHMS notifications."
+                    }
+                }
+            }) { Text("Open notification settings") }
+        }
         replies.displayed().forEach { reply ->
             Text(reply.title); Text(reply.status)
             TextButton(onClick = {
                 scope.launch {
                     try {
-                        if (repository.markReplyRead(reply.id) && repository.isSessionCurrent()) openedReply = reply
-                        else feedback = "Reply unavailable."
+                        if (repository.markReplyRead(reply.id)) {
+                            DoctorReplyNotification.dismiss(reply.id)
+                            if (repository.isSessionCurrent()) openedReply = reply
+                        } else feedback = "Reply unavailable."
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { feedback = "Could not open reply." }
                 }
